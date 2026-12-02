@@ -1,0 +1,6 @@
+{
+  "name": "УрокВиджет",
+  "description": "Конструктор виджета расписания для 8 класса с таймером перемены и импортом из Моей школы",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

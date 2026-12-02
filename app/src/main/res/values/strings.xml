@@ -1,0 +1,15 @@
+<resources>
+    <string name="app_name">УрокВиджет</string>
+    <string name="widget_description">Текущий урок для 8 класса и обратный отсчёт до конца перемены или урока</string>
+    <string name="nav_studio">Виджет</string>
+    <string name="nav_schedule">Расписание</string>
+    <string name="nav_myschool">Моя школа</string>
+    <string name="grade_label">8 класс</string>
+    <string name="pin_widget_action">На главный экран</string>
+    <string name="widget_pinned_hint">Если окно не появилось, добавьте «УрокВиджет» через меню виджетов рабочего стола</string>
+    <string name="cd_refresh_widget">Обновить виджет</string>
+    <string name="cd_open_app">Открыть УрокВиджет</string>
+    <string name="cd_add_lesson">Добавить урок</string>
+    <string name="cd_edit_lesson">Редактировать урок</string>
+    <string name="cd_delete_lesson">Удалить урок</string>
+</resources>
