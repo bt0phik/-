@@ -10,11 +10,15 @@ import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
+import android.util.TypedValue
+import android.view.Gravity
 import android.view.View
 import android.widget.RemoteViews
 import com.example.MainActivity
 import com.example.R
+import com.example.data.model.BlockAlignment
 import com.example.data.model.CountdownFocus
+import com.example.data.model.WidgetBlockType
 import com.example.data.model.WidgetStyleConfig
 import com.example.data.repository.ScheduleRepository
 import com.example.domain.ScheduleStatus
@@ -126,6 +130,17 @@ class ScheduleWidgetReceiver : AppWidgetProvider() {
       scheduleNextTransitionAlarm(context, status.nextUpdateEpochMillis)
     }
 
+    private data class ResolvedDisplay(
+      val badgeText: String,
+      val accentColor: Int,
+      val subjectTitle: String,
+      val subjectSubtitle: String,
+      val countdownLabel: String,
+      val remainingMillis: Long?,
+      val progress: Float?,
+      val nextLine: String?,
+    )
+
     private fun buildRemoteViews(
       context: Context,
       style: WidgetStyleConfig,
@@ -135,29 +150,20 @@ class ScheduleWidgetReceiver : AppWidgetProvider() {
       heightDp: Int,
     ): RemoteViews {
       val isCompact = heightDp < 96 || widthDp < 165
-      val isLarge = !isCompact && heightDp >= 195 && style.showUpcomingList
+      val isLarge = !isCompact && heightDp >= 195
 
-      val layoutId =
-        when {
-          isCompact -> R.layout.widget_schedule_compact
-          isLarge -> R.layout.widget_schedule_large
-          else -> R.layout.widget_schedule_medium
-        }
+      val views = RemoteViews(context.packageName, R.layout.widget_schedule_dynamic)
 
-      val views = RemoteViews(context.packageName, layoutId)
-
-      // Custom rendered card background (shape, corner radius, gradient, opacity, border)
+      // Custom rendered card background (shape, corner radius, gradient, opacity, RGB border)
       val bgBitmap = WidgetCardBitmapRenderer.renderCardBitmap(context, style, widthDp, heightDp)
       views.setImageViewBitmap(R.id.widget_bg_image, bgBitmap)
 
-      // Padding customization
-      val padPx =
-        (style.contentPaddingDp.coerceIn(6f, 24f) *
-            context.resources.displayMetrics.density)
-          .toInt()
-      views.setViewPadding(R.id.widget_content_root, padPx, padPx, padPx, padPx)
+      // Container padding
+      val density = context.resources.displayMetrics.density
+      val padPx = (style.contentPaddingDp.coerceIn(6f, 24f) * density).toInt()
+      views.setViewPadding(R.id.widget_blocks_container, padPx, padPx, padPx, padPx)
 
-      // Click intents
+      // Tap widget to open studio
       val openAppIntent =
         Intent(context, MainActivity::class.java).apply {
           flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -169,111 +175,247 @@ class ScheduleWidgetReceiver : AppWidgetProvider() {
           openAppIntent,
           PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-      views.setOnClickPendingIntent(R.id.widget_content_root, openAppPi)
+      views.setOnClickPendingIntent(R.id.widget_blocks_container, openAppPi)
 
-      if (!isCompact) {
-        val refreshIntent =
-          Intent(context, ScheduleWidgetReceiver::class.java).apply {
-            action = ACTION_WIDGET_REFRESH
-          }
-        val refreshPi =
-          PendingIntent.getBroadcast(
-            context,
-            1,
-            refreshIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-          )
-        views.setOnClickPendingIntent(R.id.widget_refresh_btn, refreshPi)
-      }
+      val refreshIntent =
+        Intent(context, ScheduleWidgetReceiver::class.java).apply {
+          action = ACTION_WIDGET_REFRESH
+        }
+      val refreshPi =
+        PendingIntent.getBroadcast(
+          context,
+          1,
+          refreshIntent,
+          PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
 
-      // Colors
       val primaryText = style.textColor.toInt()
       val mutedText = WidgetCardBitmapRenderer.applyAlpha(primaryText, 185)
       val lessonAccent = style.accentColor.toInt()
       val breakAccent = style.breakAccentColor.toInt()
+      val resolved = resolveDisplay(status, style, lessonAccent, breakAccent)
 
-      views.setTextColor(R.id.widget_subject_title, primaryText)
-      views.setTextColor(R.id.widget_subtitle, mutedText)
+      val scale = style.textScale.coerceIn(0.8f, 1.35f)
+      val spacingHalfPx = ((style.blockSpacingDp.coerceIn(2f, 16f) / 2f) * density).toInt()
+      val horizontalGravity =
+        when (style.contentAlignment) {
+          BlockAlignment.START -> Gravity.START
+          BlockAlignment.CENTER -> Gravity.CENTER_HORIZONTAL
+          BlockAlignment.END -> Gravity.END
+        }
 
-      if (!isCompact) {
-        val dayName =
-          if (isLarge) ScheduleTimeCalculator.dayNameFull(todayDow)
-          else ScheduleTimeCalculator.dayNameShort(todayDow)
-        views.setTextViewText(R.id.widget_grade_day, "${style.gradeLabel} • $dayName")
-        views.setTextColor(R.id.widget_grade_day, mutedText)
-        views.setTextColor(R.id.widget_countdown_label, mutedText)
-        views.setTextColor(R.id.widget_next_lesson, mutedText)
-        views.setInt(R.id.widget_refresh_btn, "setColorFilter", mutedText)
+      views.removeAllViews(R.id.widget_blocks_container)
+
+      val activeBlocks =
+        style.blockOrder.filter { block ->
+          if (!style.isBlockVisible(block)) return@filter false
+          if (isCompact && (block == WidgetBlockType.UPCOMING_LIST || block == WidgetBlockType.PROGRESS)) {
+            return@filter false
+          }
+          if (!isLarge && block == WidgetBlockType.UPCOMING_LIST) return@filter false
+          true
+        }
+
+      activeBlocks.forEachIndexed { idx, block ->
+        val topPad = if (idx == 0) 0 else spacingHalfPx
+        val bottomPad = if (idx == activeBlocks.lastIndex) 0 else spacingHalfPx
+
+        when (block) {
+          WidgetBlockType.HEADER -> {
+            val b = RemoteViews(context.packageName, R.layout.widget_block_header)
+            val dayName =
+              if (isLarge) ScheduleTimeCalculator.dayNameFull(todayDow)
+              else ScheduleTimeCalculator.dayNameShort(todayDow)
+            b.setTextViewText(R.id.block_grade_day, "${style.gradeLabel} • $dayName")
+            b.setTextColor(R.id.block_grade_day, mutedText)
+            b.setTextViewTextSize(R.id.block_grade_day, TypedValue.COMPLEX_UNIT_SP, 11f * scale)
+
+            b.setTextViewText(R.id.block_status_badge, resolved.badgeText)
+            b.setTextColor(R.id.block_status_badge, resolved.accentColor)
+            b.setTextViewTextSize(R.id.block_status_badge, TypedValue.COMPLEX_UNIT_SP, 11f * scale)
+
+            b.setInt(R.id.block_refresh_btn, "setColorFilter", mutedText)
+            b.setOnClickPendingIntent(R.id.block_refresh_btn, refreshPi)
+            b.setViewVisibility(
+              R.id.block_refresh_btn,
+              if (isCompact) View.GONE else View.VISIBLE,
+            )
+            b.setViewPadding(R.id.block_header_root, 0, topPad, 0, bottomPad)
+            views.addView(R.id.widget_blocks_container, b)
+          }
+
+          WidgetBlockType.SUBJECT -> {
+            val b = RemoteViews(context.packageName, R.layout.widget_block_subject)
+            b.setInt(R.id.block_subject_root, "setGravity", horizontalGravity)
+            b.setInt(R.id.block_subject_title, "setGravity", horizontalGravity)
+            b.setInt(R.id.block_subject_subtitle, "setGravity", horizontalGravity)
+
+            b.setTextViewText(R.id.block_subject_title, resolved.subjectTitle)
+            b.setTextColor(R.id.block_subject_title, primaryText)
+            b.setTextViewTextSize(
+              R.id.block_subject_title,
+              TypedValue.COMPLEX_UNIT_SP,
+              (if (isCompact) 15f else 19f) * scale,
+            )
+
+            b.setTextViewText(R.id.block_subject_subtitle, resolved.subjectSubtitle)
+            b.setTextColor(R.id.block_subject_subtitle, mutedText)
+            b.setTextViewTextSize(
+              R.id.block_subject_subtitle,
+              TypedValue.COMPLEX_UNIT_SP,
+              (if (isCompact) 11f else 12f) * scale,
+            )
+            b.setViewPadding(R.id.block_subject_root, 0, topPad, 0, bottomPad)
+            views.addView(R.id.widget_blocks_container, b)
+          }
+
+          WidgetBlockType.TIMER -> {
+            if (resolved.remainingMillis != null) {
+              val b = RemoteViews(context.packageName, R.layout.widget_block_timer)
+              b.setInt(
+                R.id.block_timer_root,
+                "setGravity",
+                horizontalGravity or Gravity.CENTER_VERTICAL,
+              )
+              b.setTextViewText(R.id.block_countdown_label, resolved.countdownLabel)
+              b.setTextColor(R.id.block_countdown_label, mutedText)
+              b.setTextViewTextSize(
+                R.id.block_countdown_label,
+                TypedValue.COMPLEX_UNIT_SP,
+                11f * scale,
+              )
+
+              b.setTextColor(R.id.block_chronometer, resolved.accentColor)
+              b.setTextViewTextSize(
+                R.id.block_chronometer,
+                TypedValue.COMPLEX_UNIT_SP,
+                (if (isCompact) 17f else 22f) * scale,
+              )
+              b.setChronometer(
+                R.id.block_chronometer,
+                SystemClock.elapsedRealtime() + resolved.remainingMillis,
+                "%s",
+                true,
+              )
+              b.setChronometerCountDown(R.id.block_chronometer, true)
+              b.setViewPadding(R.id.block_timer_root, 0, topPad, 0, bottomPad)
+              views.addView(R.id.widget_blocks_container, b)
+            }
+          }
+
+          WidgetBlockType.PROGRESS -> {
+            if (resolved.progress != null) {
+              val b = RemoteViews(context.packageName, R.layout.widget_block_progress)
+              val track = WidgetCardBitmapRenderer.applyAlpha(primaryText, 42)
+              val progBitmap =
+                WidgetCardBitmapRenderer.renderProgressBitmap(
+                  resolved.progress,
+                  track,
+                  resolved.accentColor,
+                )
+              b.setImageViewBitmap(R.id.block_progress_image, progBitmap)
+              b.setViewPadding(R.id.block_progress_root, 0, topPad, 0, bottomPad)
+              views.addView(R.id.widget_blocks_container, b)
+            }
+          }
+
+          WidgetBlockType.NEXT_LESSON -> {
+            if (resolved.nextLine != null) {
+              val b = RemoteViews(context.packageName, R.layout.widget_block_next)
+              b.setInt(R.id.block_next_lesson, "setGravity", horizontalGravity)
+              b.setTextViewText(R.id.block_next_lesson, resolved.nextLine)
+              b.setTextColor(R.id.block_next_lesson, mutedText)
+              b.setTextViewTextSize(R.id.block_next_lesson, TypedValue.COMPLEX_UNIT_SP, 11f * scale)
+              b.setViewPadding(R.id.block_next_root, 0, topPad, 0, bottomPad)
+              views.addView(R.id.widget_blocks_container, b)
+            }
+          }
+
+          WidgetBlockType.UPCOMING_LIST -> {
+            val upcomingList =
+              when (status) {
+                is ScheduleStatus.InLesson ->
+                  status.todaySchedule.filter { it.lesson.lessonNumber > status.current.lesson.lessonNumber }
+                is ScheduleStatus.InBreak ->
+                  status.todaySchedule.filter { it.lesson.lessonNumber >= status.next.lesson.lessonNumber }
+                is ScheduleStatus.BeforeSchool -> status.todaySchedule
+                is ScheduleStatus.AfterSchool -> emptyList()
+              }.take(4)
+
+            if (upcomingList.isNotEmpty()) {
+              val b = RemoteViews(context.packageName, R.layout.widget_block_upcoming)
+              b.setInt(R.id.block_upcoming_root, "setGravity", horizontalGravity)
+              val upcomingIds =
+                listOf(
+                  R.id.block_upcoming_1,
+                  R.id.block_upcoming_2,
+                  R.id.block_upcoming_3,
+                  R.id.block_upcoming_4,
+                )
+              upcomingIds.forEachIndexed { uIdx, viewId ->
+                val item = upcomingList.getOrNull(uIdx)
+                if (item != null) {
+                  val roomStr =
+                    if (style.showRoomNumber && item.lesson.room.isNotBlank()) " • ${item.lesson.room}"
+                    else ""
+                  val startStr = "%02d:%02d".format(item.bell.startHour, item.bell.startMinute)
+                  b.setViewVisibility(viewId, View.VISIBLE)
+                  b.setInt(viewId, "setGravity", horizontalGravity)
+                  b.setTextColor(viewId, mutedText)
+                  b.setTextViewTextSize(viewId, TypedValue.COMPLEX_UNIT_SP, 11f * scale)
+                  b.setTextViewText(
+                    viewId,
+                    "${item.lesson.lessonNumber}. $startStr  ${item.lesson.subject}$roomStr",
+                  )
+                } else {
+                  b.setViewVisibility(viewId, View.GONE)
+                }
+              }
+              b.setViewPadding(R.id.block_upcoming_root, 0, topPad, 0, bottomPad)
+              views.addView(R.id.widget_blocks_container, b)
+            }
+          }
+        }
       }
 
+      return views
+    }
+
+    private fun resolveDisplay(
+      status: ScheduleStatus,
+      style: WidgetStyleConfig,
+      lessonAccent: Int,
+      breakAccent: Int,
+    ): ResolvedDisplay =
       when (status) {
         is ScheduleStatus.InLesson -> {
           val lesson = status.current.lesson
           val roomPart =
             if (style.showRoomNumber && lesson.room.isNotBlank()) " • каб. ${lesson.room}" else ""
-          val breakHint =
-            status.nextBreakMinutes?.let { " • перемена $it мин" } ?: ""
+          val breakHint = status.nextBreakMinutes?.let { " • перемена $it мин" } ?: ""
+          val nextText =
+            status.next?.let {
+              val r =
+                if (style.showRoomNumber && it.lesson.room.isNotBlank()) " • каб. ${it.lesson.room}"
+                else ""
+              "Далее: ${it.lesson.subject}$r$breakHint"
+            } ?: "Последний урок на сегодня"
 
-          views.setTextViewText(
-            R.id.widget_status_badge,
-            if (style.countdownFocus == CountdownFocus.BREAK_PRIORITY && status.nextBreakMinutes != null) {
-              "ДО ПЕРЕМЕНЫ (${status.nextBreakMinutes} м)"
-            } else {
-              "УРОК ${lesson.lessonNumber}"
-            },
+          ResolvedDisplay(
+            badgeText =
+              if (style.countdownFocus == CountdownFocus.BREAK_PRIORITY && status.nextBreakMinutes != null)
+                "ДО ПЕРЕМЕНЫ (${status.nextBreakMinutes} м)"
+              else "УРОК ${lesson.lessonNumber}",
+            accentColor = lessonAccent,
+            subjectTitle = lesson.subject,
+            subjectSubtitle = "${status.current.bell.formattedRange()}$roomPart",
+            countdownLabel =
+              if (style.countdownFocus == CountdownFocus.BREAK_PRIORITY) "До перемены:"
+              else "До звонка:",
+            remainingMillis = status.remainingMillis,
+            progress = status.progress,
+            nextLine = nextText,
           )
-          views.setTextColor(R.id.widget_status_badge, lessonAccent)
-          views.setTextColor(R.id.widget_chronometer, lessonAccent)
-
-          views.setTextViewText(R.id.widget_subject_title, lesson.subject)
-          views.setTextViewText(
-            R.id.widget_subtitle,
-            if (isCompact) {
-              val nextTitle = status.next?.lesson?.subject ?: "Конец дня"
-              "${lesson.room.ifBlank { "—" }} • Далее: $nextTitle"
-            } else {
-              "${status.current.bell.formattedRange()}$roomPart"
-            },
-          )
-
-          views.setViewVisibility(R.id.widget_chronometer, View.VISIBLE)
-          views.setChronometer(
-            R.id.widget_chronometer,
-            SystemClock.elapsedRealtime() + status.remainingMillis,
-            "%s",
-            true,
-          )
-          views.setChronometerCountDown(R.id.widget_chronometer, true)
-
-          if (!isCompact) {
-            views.setTextViewText(
-              R.id.widget_countdown_label,
-              if (style.countdownFocus == CountdownFocus.BREAK_PRIORITY) "до перемены"
-              else "до звонка",
-            )
-            val nextText =
-              status.next?.let {
-                val r =
-                  if (style.showRoomNumber && it.lesson.room.isNotBlank()) " • каб. ${it.lesson.room}"
-                  else ""
-                "Далее: ${it.lesson.subject}$r$breakHint"
-              } ?: "Последний урок на сегодня"
-            views.setViewVisibility(
-              R.id.widget_next_lesson,
-              if (style.showNextLesson) View.VISIBLE else View.GONE,
-            )
-            views.setTextViewText(R.id.widget_next_lesson, nextText)
-
-            if (style.showProgressBar) {
-              views.setViewVisibility(R.id.widget_progress_image, View.VISIBLE)
-              val track = WidgetCardBitmapRenderer.applyAlpha(primaryText, 42)
-              val progBitmap =
-                WidgetCardBitmapRenderer.renderProgressBitmap(status.progress, track, lessonAccent)
-              views.setImageViewBitmap(R.id.widget_progress_image, progBitmap)
-            } else {
-              views.setViewVisibility(R.id.widget_progress_image, View.GONE)
-            }
-          }
         }
 
         is ScheduleStatus.InBreak -> {
@@ -281,157 +423,53 @@ class ScheduleWidgetReceiver : AppWidgetProvider() {
           val roomPart =
             if (style.showRoomNumber && nextLesson.room.isNotBlank()) " • каб. ${nextLesson.room}"
             else ""
-
-          views.setTextViewText(
-            R.id.widget_status_badge,
-            "ПЕРЕМЕНА • ${status.breakMinutes} мин",
-          )
-          views.setTextColor(R.id.widget_status_badge, breakAccent)
-          views.setTextColor(R.id.widget_chronometer, breakAccent)
-
-          views.setTextViewText(
-            R.id.widget_subject_title,
-            if (isCompact) "Перемена -> ${nextLesson.subject}" else "Перемена",
-          )
-          views.setTextViewText(
-            R.id.widget_subtitle,
-            "Далее (${nextLesson.lessonNumber}): ${nextLesson.subject}$roomPart",
-          )
-
-          views.setViewVisibility(R.id.widget_chronometer, View.VISIBLE)
-          views.setChronometer(
-            R.id.widget_chronometer,
-            SystemClock.elapsedRealtime() + status.remainingMillis,
-            "%s",
-            true,
-          )
-          views.setChronometerCountDown(R.id.widget_chronometer, true)
-
-          if (!isCompact) {
-            views.setTextViewText(R.id.widget_countdown_label, "конец перемены через")
-            views.setViewVisibility(
-              R.id.widget_next_lesson,
-              if (style.showNextLesson) View.VISIBLE else View.GONE,
-            )
-            views.setTextViewText(
-              R.id.widget_next_lesson,
+          ResolvedDisplay(
+            badgeText = "ПЕРЕМЕНА • ${status.breakMinutes} мин",
+            accentColor = breakAccent,
+            subjectTitle = "Перемена",
+            subjectSubtitle = "Далее (${nextLesson.lessonNumber}): ${nextLesson.subject}$roomPart",
+            countdownLabel = "Перемена закончится:",
+            remainingMillis = status.remainingMillis,
+            progress = status.progress,
+            nextLine =
               "Начало ${status.next.bell.formattedRange().substringBefore("–")} • ${nextLesson.subject}$roomPart",
-            )
-            if (style.showProgressBar) {
-              views.setViewVisibility(R.id.widget_progress_image, View.VISIBLE)
-              val track = WidgetCardBitmapRenderer.applyAlpha(primaryText, 42)
-              val progBitmap =
-                WidgetCardBitmapRenderer.renderProgressBitmap(status.progress, track, breakAccent)
-              views.setImageViewBitmap(R.id.widget_progress_image, progBitmap)
-            } else {
-              views.setViewVisibility(R.id.widget_progress_image, View.GONE)
-            }
-          }
+          )
         }
 
         is ScheduleStatus.BeforeSchool -> {
           val first = status.first.lesson
           val roomPart =
             if (style.showRoomNumber && first.room.isNotBlank()) " • каб. ${first.room}" else ""
-          views.setTextViewText(R.id.widget_status_badge, "ДО НАЧАЛА УРОКОВ")
-          views.setTextColor(R.id.widget_status_badge, lessonAccent)
-          views.setTextColor(R.id.widget_chronometer, lessonAccent)
-          views.setTextViewText(R.id.widget_subject_title, first.subject)
-          views.setTextViewText(
-            R.id.widget_subtitle,
-            "1 урок в ${"%02d:%02d".format(status.first.bell.startHour, status.first.bell.startMinute)}$roomPart",
+          ResolvedDisplay(
+            badgeText = "ДО НАЧАЛА УРОКОВ",
+            accentColor = lessonAccent,
+            subjectTitle = first.subject,
+            subjectSubtitle =
+              "1 урок в ${"%02d:%02d".format(status.first.bell.startHour, status.first.bell.startMinute)}$roomPart",
+            countdownLabel = "До 1-го звонка:",
+            remainingMillis = status.remainingMillis,
+            progress = null,
+            nextLine = "Всего сегодня уроков: ${status.todaySchedule.size}",
           )
-          views.setViewVisibility(R.id.widget_chronometer, View.VISIBLE)
-          views.setChronometer(
-            R.id.widget_chronometer,
-            SystemClock.elapsedRealtime() + status.remainingMillis,
-            "%s",
-            true,
-          )
-          views.setChronometerCountDown(R.id.widget_chronometer, true)
-
-          if (!isCompact) {
-            views.setTextViewText(R.id.widget_countdown_label, "до 1-го звонка")
-            views.setViewVisibility(R.id.widget_progress_image, View.GONE)
-            views.setViewVisibility(
-              R.id.widget_next_lesson,
-              if (style.showNextLesson) View.VISIBLE else View.GONE,
-            )
-            views.setTextViewText(
-              R.id.widget_next_lesson,
-              "Всего сегодня уроков: ${status.todaySchedule.size}",
-            )
-          }
         }
 
         is ScheduleStatus.AfterSchool -> {
-          views.setTextViewText(
-            R.id.widget_status_badge,
-            if (status.isDayOff) "ВЫХОДНОЙ" else "УРОКИ ЗАКОНЧИЛИСЬ",
-          )
-          views.setTextColor(R.id.widget_status_badge, lessonAccent)
-          views.setViewVisibility(R.id.widget_chronometer, View.GONE)
-
           val nextSubj = status.nextDayFirstLesson?.subject ?: "Нет уроков"
           val nextTime =
-            status.nextDayFirstBell?.let { "%02d:%02d".format(it.startHour, it.startMinute) }
-              ?: ""
-          views.setTextViewText(
-            R.id.widget_subject_title,
-            if (status.isDayOff) "Отдых!" else "Свободен на сегодня",
+            status.nextDayFirstBell?.let { "%02d:%02d".format(it.startHour, it.startMinute) } ?: ""
+          ResolvedDisplay(
+            badgeText = if (status.isDayOff) "ВЫХОДНОЙ" else "УРОКИ ЗАКОНЧИЛИСЬ",
+            accentColor = lessonAccent,
+            subjectTitle = if (status.isDayOff) "Отдых!" else "Свободен на сегодня",
+            subjectSubtitle =
+              "${status.nextDayLabel}: $nextSubj ${if (nextTime.isNotBlank()) "в $nextTime" else ""}".trim(),
+            countdownLabel = "",
+            remainingMillis = null,
+            progress = null,
+            nextLine = null,
           )
-          views.setTextViewText(
-            R.id.widget_subtitle,
-            "${status.nextDayLabel}: $nextSubj ${if (nextTime.isNotBlank()) "в $nextTime" else ""}".trim(),
-          )
-
-          if (!isCompact) {
-            views.setTextViewText(R.id.widget_countdown_label, "")
-            views.setViewVisibility(R.id.widget_progress_image, View.GONE)
-            views.setViewVisibility(R.id.widget_next_lesson, View.GONE)
-          }
         }
       }
-
-      if (isLarge) {
-        val upcomingIds =
-          listOf(
-            R.id.widget_upcoming_1,
-            R.id.widget_upcoming_2,
-            R.id.widget_upcoming_3,
-            R.id.widget_upcoming_4,
-          )
-        val upcomingList =
-          when (status) {
-            is ScheduleStatus.InLesson ->
-              status.todaySchedule.filter { it.lesson.lessonNumber > status.current.lesson.lessonNumber }
-            is ScheduleStatus.InBreak ->
-              status.todaySchedule.filter { it.lesson.lessonNumber >= status.next.lesson.lessonNumber }
-            is ScheduleStatus.BeforeSchool -> status.todaySchedule
-            is ScheduleStatus.AfterSchool -> emptyList()
-          }
-
-        upcomingIds.forEachIndexed { idx, viewId ->
-          val item = upcomingList.getOrNull(idx)
-          if (item != null) {
-            val roomStr =
-              if (style.showRoomNumber && item.lesson.room.isNotBlank()) " • ${item.lesson.room}"
-              else ""
-            val startStr = "%02d:%02d".format(item.bell.startHour, item.bell.startMinute)
-            views.setViewVisibility(viewId, View.VISIBLE)
-            views.setTextColor(viewId, mutedText)
-            views.setTextViewText(
-              viewId,
-              "${item.lesson.lessonNumber}. $startStr  ${item.lesson.subject}$roomStr",
-            )
-          } else {
-            views.setViewVisibility(viewId, View.GONE)
-          }
-        }
-      }
-
-      return views
-    }
 
     private fun scheduleNextTransitionAlarm(context: Context, nextEpochMillis: Long?) {
       val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return

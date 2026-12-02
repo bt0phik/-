@@ -20,6 +20,31 @@ enum class CountdownFocus(val displayName: String, val subtitle: String) {
   BREAK_PRIORITY("Фокус на перемене", "Всегда выделяет перерыв и время до звонка"),
 }
 
+enum class WidgetBlockType(val title: String, val subtitle: String) {
+  HEADER("Шапка и статус", "8 класс • День недели и кнопка обновления"),
+  SUBJECT("Предмет и кабинет", "Название текущего урока и номер кабинета"),
+  TIMER("Таймер отсчёта", "Обратный отсчёт до конца перемены или урока"),
+  PROGRESS("Полоса прогресса", "Визуальный прогресс урока или перемены"),
+  NEXT_LESSON("Следующий урок", "Что будет дальше и длительность перемены"),
+  UPCOMING_LIST("Список уроков", "Ближайшие уроки при увеличении виджета"),
+}
+
+enum class BlockAlignment(val displayName: String) {
+  START("Слева"),
+  CENTER("По центру"),
+  END("Справа"),
+}
+
+val DefaultBlockOrder: List<WidgetBlockType> =
+  listOf(
+    WidgetBlockType.HEADER,
+    WidgetBlockType.SUBJECT,
+    WidgetBlockType.TIMER,
+    WidgetBlockType.PROGRESS,
+    WidgetBlockType.NEXT_LESSON,
+    WidgetBlockType.UPCOMING_LIST,
+  )
+
 data class WidgetStyleConfig(
   val presetId: String = "obsidian",
   val backgroundColor: Long = 0xFF131826L,
@@ -29,7 +54,7 @@ data class WidgetStyleConfig(
   val opacity: Float = 0.96f,
   val accentColor: Long = 0xFF10B981L,
   val breakAccentColor: Long = 0xFFF59E0BL,
-  val textColor: Long = 0xFFF8FAFC,
+  val textColor: Long = 0xFFF8FAFCL,
   val cornerStyle: CornerStyle = CornerStyle.ROUNDED,
   val cornerRadiusDp: Float = 24f,
   val borderWidthDp: Float = 2f,
@@ -42,7 +67,22 @@ data class WidgetStyleConfig(
   val showUpcomingList: Boolean = true,
   val countdownFocus: CountdownFocus = CountdownFocus.AUTO,
   val gradeLabel: String = "8 класс",
-)
+  val blockOrder: List<WidgetBlockType> = DefaultBlockOrder,
+  val hiddenBlocks: Set<WidgetBlockType> = emptySet(),
+  val contentAlignment: BlockAlignment = BlockAlignment.START,
+  val textScale: Float = 1.0f,
+  val blockSpacingDp: Float = 6f,
+) {
+  fun isBlockVisible(block: WidgetBlockType): Boolean {
+    if (block in hiddenBlocks) return false
+    return when (block) {
+      WidgetBlockType.PROGRESS -> showProgressBar
+      WidgetBlockType.NEXT_LESSON -> showNextLesson
+      WidgetBlockType.UPCOMING_LIST -> showUpcomingList
+      else -> true
+    }
+  }
+}
 
 data class WidgetPreset(
   val id: String,
@@ -66,7 +106,7 @@ object WidgetPresets {
             opacity = 0.96f,
             accentColor = 0xFF10B981L,
             breakAccentColor = 0xFFF59E0BL,
-            textColor = 0xFFF8FAFC,
+            textColor = 0xFFF8FAFCL,
             cornerStyle = CornerStyle.ROUNDED,
             cornerRadiusDp = 24f,
             borderWidthDp = 1.5f,
@@ -87,7 +127,7 @@ object WidgetPresets {
             opacity = 0.92f,
             accentColor = 0xFF38BDF8L,
             breakAccentColor = 0xFFF472B6L,
-            textColor = 0xFFF8FAFC,
+            textColor = 0xFFF8FAFCL,
             cornerStyle = CornerStyle.PILL,
             cornerRadiusDp = 30f,
             borderWidthDp = 2.5f,

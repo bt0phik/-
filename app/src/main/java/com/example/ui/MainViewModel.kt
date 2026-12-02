@@ -192,6 +192,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
           countdownFocus = current.countdownFocus,
           gradeLabel = current.gradeLabel,
           contentPaddingDp = current.contentPaddingDp,
+          blockOrder = current.blockOrder,
+          hiddenBlocks = current.hiddenBlocks,
+          contentAlignment = current.contentAlignment,
+          textScale = current.textScale,
+          blockSpacingDp = current.blockSpacingDp,
         )
       repo.saveWidgetStyle(updated)
       ScheduleWidgetReceiver.requestUpdateAll(getApplication())

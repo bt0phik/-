@@ -8,9 +8,12 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.data.model.BlockAlignment
 import com.example.data.model.BorderStyle
 import com.example.data.model.CornerStyle
 import com.example.data.model.CountdownFocus
+import com.example.data.model.DefaultBlockOrder
+import com.example.data.model.WidgetBlockType
 import com.example.data.model.WidgetStyleConfig
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -42,12 +45,34 @@ class WidgetStyleRepository(private val context: Context) {
     val SHOW_UPCOMING = booleanPreferencesKey("show_upcoming")
     val COUNTDOWN_FOCUS = stringPreferencesKey("countdown_focus")
     val GRADE_LABEL = stringPreferencesKey("grade_label")
+    val BLOCK_ORDER = stringPreferencesKey("block_order")
+    val HIDDEN_BLOCKS = stringPreferencesKey("hidden_blocks")
+    val CONTENT_ALIGNMENT = stringPreferencesKey("content_alignment")
+    val TEXT_SCALE = floatPreferencesKey("text_scale")
+    val BLOCK_SPACING = floatPreferencesKey("block_spacing")
     val MOYA_SHKOLA_CONNECTED_NOTE = stringPreferencesKey("moya_shkola_note")
   }
 
   val styleFlow: Flow<WidgetStyleConfig> =
     context.widgetDataStore.data.map { prefs ->
       val defaults = WidgetStyleConfig()
+      val parsedOrder =
+        prefs[Keys.BLOCK_ORDER]
+          ?.split(",")
+          ?.mapNotNull { name -> runCatching { WidgetBlockType.valueOf(name) }.getOrNull() }
+          ?.distinct()
+          ?.let { existing ->
+            val missing = DefaultBlockOrder.filterNot { it in existing }
+            (existing + missing).ifEmpty { DefaultBlockOrder }
+          } ?: defaults.blockOrder
+
+      val parsedHidden =
+        prefs[Keys.HIDDEN_BLOCKS]
+          ?.split(",")
+          ?.filter { it.isNotBlank() }
+          ?.mapNotNull { name -> runCatching { WidgetBlockType.valueOf(name) }.getOrNull() }
+          ?.toSet() ?: defaults.hiddenBlocks
+
       WidgetStyleConfig(
         presetId = prefs[Keys.PRESET_ID] ?: defaults.presetId,
         backgroundColor = prefs[Keys.BG_COLOR] ?: defaults.backgroundColor,
@@ -77,6 +102,14 @@ class WidgetStyleRepository(private val context: Context) {
             runCatching { CountdownFocus.valueOf(it) }.getOrNull()
           } ?: defaults.countdownFocus,
         gradeLabel = prefs[Keys.GRADE_LABEL] ?: defaults.gradeLabel,
+        blockOrder = parsedOrder,
+        hiddenBlocks = parsedHidden,
+        contentAlignment =
+          prefs[Keys.CONTENT_ALIGNMENT]?.let {
+            runCatching { BlockAlignment.valueOf(it) }.getOrNull()
+          } ?: defaults.contentAlignment,
+        textScale = prefs[Keys.TEXT_SCALE] ?: defaults.textScale,
+        blockSpacingDp = prefs[Keys.BLOCK_SPACING] ?: defaults.blockSpacingDp,
       )
     }
 
@@ -108,6 +141,11 @@ class WidgetStyleRepository(private val context: Context) {
       prefs[Keys.SHOW_UPCOMING] = config.showUpcomingList
       prefs[Keys.COUNTDOWN_FOCUS] = config.countdownFocus.name
       prefs[Keys.GRADE_LABEL] = config.gradeLabel
+      prefs[Keys.BLOCK_ORDER] = config.blockOrder.joinToString(",") { it.name }
+      prefs[Keys.HIDDEN_BLOCKS] = config.hiddenBlocks.joinToString(",") { it.name }
+      prefs[Keys.CONTENT_ALIGNMENT] = config.contentAlignment.name
+      prefs[Keys.TEXT_SCALE] = config.textScale
+      prefs[Keys.BLOCK_SPACING] = config.blockSpacingDp
     }
   }
 

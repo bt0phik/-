@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -28,19 +29,21 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.model.BlockAlignment
 import com.example.data.model.BorderStyle
 import com.example.data.model.CornerStyle
 import com.example.data.model.CountdownFocus
+import com.example.data.model.WidgetBlockType
 import com.example.data.model.WidgetStyleConfig
 import com.example.domain.ScheduleStatus
 import com.example.domain.ScheduleTimeCalculator
@@ -78,7 +81,6 @@ fun LiveWidgetPreviewStage(
         .padding(vertical = 20.dp, horizontal = 14.dp),
     contentAlignment = Alignment.Center,
   ) {
-    // Subtle decorative wallpaper dots so opacity/glass effects are visible
     Canvas(modifier = Modifier.matchParentSize()) {
       drawCircle(
         color = Color(0x2810B981),
@@ -94,9 +96,9 @@ fun LiveWidgetPreviewStage(
 
     val targetWidth =
       when (sizeMode) {
-        PreviewSizeMode.COMPACT -> 196.dp
-        PreviewSizeMode.MEDIUM -> 332.dp
-        PreviewSizeMode.LARGE -> 332.dp
+        PreviewSizeMode.COMPACT -> 208.dp
+        PreviewSizeMode.MEDIUM -> 336.dp
+        PreviewSizeMode.LARGE -> 336.dp
       }
 
     WidgetPreviewCard(
@@ -121,18 +123,31 @@ private fun WidgetPreviewCard(
   val breakAccent = Color(style.breakAccentColor)
 
   val isCompact = sizeMode == PreviewSizeMode.COMPACT
-  val isLarge = sizeMode == PreviewSizeMode.LARGE && style.showUpcomingList
+  val isLarge = sizeMode == PreviewSizeMode.LARGE
+  val scale = style.textScale.coerceIn(0.8f, 1.35f)
 
   val minHeight =
     when (sizeMode) {
-      PreviewSizeMode.COMPACT -> 84.dp
+      PreviewSizeMode.COMPACT -> 82.dp
       PreviewSizeMode.MEDIUM -> 142.dp
-      PreviewSizeMode.LARGE -> 236.dp
+      PreviewSizeMode.LARGE -> 220.dp
+    }
+
+  val horizontalAlign =
+    when (style.contentAlignment) {
+      BlockAlignment.START -> Alignment.Start
+      BlockAlignment.CENTER -> Alignment.CenterHorizontally
+      BlockAlignment.END -> Alignment.End
+    }
+  val textAlign =
+    when (style.contentAlignment) {
+      BlockAlignment.START -> TextAlign.Start
+      BlockAlignment.CENTER -> TextAlign.Center
+      BlockAlignment.END -> TextAlign.End
     }
 
   Box(
-    modifier =
-      modifier.height(minHeight).padding(2.dp),
+    modifier = modifier.heightIn(min = minHeight).padding(2.dp),
   ) {
     Canvas(modifier = Modifier.matchParentSize()) {
       val borderPx = style.borderWidthDp.dp.toPx().coerceIn(0f, 18f)
@@ -209,196 +224,191 @@ private fun WidgetPreviewCard(
     }
 
     val pad = style.contentPaddingDp.coerceIn(8f, 22f).dp
+    val spacing = style.blockSpacingDp.coerceIn(2f, 16f).dp
+    val todayDow = ScheduleTimeCalculator.dayOfWeekFromCalendar(Calendar.getInstance())
+    val dayStr =
+      if (isLarge) ScheduleTimeCalculator.dayNameFull(todayDow)
+      else ScheduleTimeCalculator.dayNameShort(todayDow)
+    val info = extractBadgeAndColors(status, style, lessonAccent, breakAccent)
+
+    val blocksToRender =
+      style.blockOrder.filter { block ->
+        if (!style.isBlockVisible(block)) return@filter false
+        if (isCompact && (block == WidgetBlockType.UPCOMING_LIST || block == WidgetBlockType.PROGRESS)) {
+          return@filter false
+        }
+        if (!isLarge && block == WidgetBlockType.UPCOMING_LIST) return@filter false
+        true
+      }
+
     Column(
-      modifier = Modifier.matchParentSize().padding(pad),
-      verticalArrangement = Arrangement.SpaceBetween,
+      modifier = Modifier.fillMaxWidth().padding(pad),
+      verticalArrangement = Arrangement.spacedBy(spacing),
+      horizontalAlignment = horizontalAlign,
     ) {
-      if (isCompact) {
-        val (badge, badgeColor, countdown, title, sub) =
-          extractCompactDisplay(status, style, lessonAccent, breakAccent)
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.SpaceBetween,
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          Text(
-            text = badge,
-            color = badgeColor,
-            fontFamily = ManropeFamily,
-            fontWeight = FontWeight.Bold,
-            fontSize = 11.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-          )
-          if (countdown != null) {
-            Spacer(Modifier.width(6.dp))
-            Text(
-              text = countdown,
-              color = badgeColor,
-              fontFamily = JetBrainsMonoFamily,
-              fontWeight = FontWeight.Bold,
-              fontSize = 15.sp,
-            )
-          }
-        }
-        Text(
-          text = title,
-          color = primaryText,
-          fontFamily = RubikFamily,
-          fontWeight = FontWeight.Bold,
-          fontSize = 15.sp,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-        )
-        Text(
-          text = sub,
-          color = mutedText,
-          fontFamily = ManropeFamily,
-          fontSize = 11.sp,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-        )
-      } else {
-        val todayDow = ScheduleTimeCalculator.dayOfWeekFromCalendar(Calendar.getInstance())
-        val dayStr =
-          if (isLarge) ScheduleTimeCalculator.dayNameFull(todayDow)
-          else ScheduleTimeCalculator.dayNameShort(todayDow)
-
-        val badgeInfo = extractBadgeAndColors(status, style, lessonAccent, breakAccent)
-
-        // Header
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          Text(
-            text = "${style.gradeLabel} • $dayStr",
-            color = mutedText,
-            fontFamily = ManropeFamily,
-            fontWeight = FontWeight.SemiBold,
-            fontSize = 11.sp,
-            modifier = Modifier.weight(1f),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-          )
-          Text(
-            text = badgeInfo.badge,
-            color = badgeInfo.accent,
-            fontFamily = ManropeFamily,
-            fontWeight = FontWeight.Bold,
-            fontSize = 11.sp,
-          )
-          Spacer(Modifier.width(6.dp))
-          Icon(
-            imageVector = Icons.Rounded.Refresh,
-            contentDescription = null,
-            tint = mutedText,
-            modifier = Modifier.size(15.dp),
-          )
-        }
-
-        // Main row
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          Column(modifier = Modifier.weight(1f)) {
-            Text(
-              text = badgeInfo.title,
-              color = primaryText,
-              fontFamily = RubikFamily,
-              fontWeight = FontWeight.Bold,
-              fontSize = if (isLarge) 20.sp else 18.sp,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-              text = badgeInfo.subtitle,
-              color = mutedText,
-              fontFamily = ManropeFamily,
-              fontSize = 12.sp,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-            )
-          }
-          if (badgeInfo.countdown != null) {
-            Spacer(Modifier.width(8.dp))
-            Column(horizontalAlignment = Alignment.End) {
+      blocksToRender.forEach { block ->
+        when (block) {
+          WidgetBlockType.HEADER -> {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
               Text(
-                text = badgeInfo.countdownLabel,
+                text = "${style.gradeLabel} • $dayStr",
                 color = mutedText,
                 fontFamily = ManropeFamily,
-                fontSize = 10.sp,
-              )
-              Text(
-                text = badgeInfo.countdown,
-                color = badgeInfo.accent,
-                fontFamily = JetBrainsMonoFamily,
-                fontWeight = FontWeight.Bold,
-                fontSize = if (isLarge) 23.sp else 21.sp,
-              )
-            }
-          }
-        }
-
-        // Progress bar
-        if (style.showProgressBar && badgeInfo.progress != null) {
-          Box(
-            modifier =
-              Modifier.fillMaxWidth()
-                .height(6.dp)
-                .clip(CircleShape)
-                .background(primaryText.copy(alpha = 0.16f))
-          ) {
-            Box(
-              modifier =
-                Modifier.fillMaxWidth(badgeInfo.progress.coerceIn(0.03f, 1f))
-                  .height(6.dp)
-                  .clip(CircleShape)
-                  .background(badgeInfo.accent)
-            )
-          }
-        }
-
-        // Next lesson
-        if (style.showNextLesson && badgeInfo.nextLine != null) {
-          Text(
-            text = badgeInfo.nextLine,
-            color = mutedText,
-            fontFamily = ManropeFamily,
-            fontSize = 11.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-          )
-        }
-
-        // Upcoming list for large preview
-        if (isLarge) {
-          val upcomingList =
-            when (status) {
-              is ScheduleStatus.InLesson ->
-                status.todaySchedule.filter { it.lesson.lessonNumber > status.current.lesson.lessonNumber }
-              is ScheduleStatus.InBreak ->
-                status.todaySchedule.filter { it.lesson.lessonNumber >= status.next.lesson.lessonNumber }
-              is ScheduleStatus.BeforeSchool -> status.todaySchedule
-              is ScheduleStatus.AfterSchool -> emptyList()
-            }.take(4)
-
-          Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            upcomingList.forEach { item ->
-              val roomStr =
-                if (style.showRoomNumber && item.lesson.room.isNotBlank()) " • ${item.lesson.room}"
-                else ""
-              val startStr = "%02d:%02d".format(item.bell.startHour, item.bell.startMinute)
-              Text(
-                text = "${item.lesson.lessonNumber}. $startStr  ${item.lesson.subject}$roomStr",
-                color = mutedText,
-                fontFamily = ManropeFamily,
-                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = (11f * scale).sp,
+                modifier = Modifier.weight(1f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
               )
+              Text(
+                text = info.badge,
+                color = info.accent,
+                fontFamily = ManropeFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = (11f * scale).sp,
+              )
+              if (!isCompact) {
+                Spacer(Modifier.width(6.dp))
+                Icon(
+                  imageVector = Icons.Rounded.Refresh,
+                  contentDescription = null,
+                  tint = mutedText,
+                  modifier = Modifier.size(14.dp),
+                )
+              }
+            }
+          }
+
+          WidgetBlockType.SUBJECT -> {
+            Column(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalAlignment = horizontalAlign,
+            ) {
+              Text(
+                text = info.title,
+                color = primaryText,
+                fontFamily = RubikFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = ((if (isCompact) 15f else 19f) * scale).sp,
+                textAlign = textAlign,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+              Text(
+                text = info.subtitle,
+                color = mutedText,
+                fontFamily = ManropeFamily,
+                fontSize = ((if (isCompact) 11f else 12f) * scale).sp,
+                textAlign = textAlign,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+            }
+          }
+
+          WidgetBlockType.TIMER -> {
+            if (info.countdown != null) {
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement =
+                  when (style.contentAlignment) {
+                    BlockAlignment.START -> Arrangement.SpaceBetween
+                    BlockAlignment.CENTER -> Arrangement.Center
+                    BlockAlignment.END -> Arrangement.End
+                  },
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                if (info.countdownLabel.isNotBlank()) {
+                  Text(
+                    text = info.countdownLabel,
+                    color = mutedText,
+                    fontFamily = ManropeFamily,
+                    fontSize = (11f * scale).sp,
+                  )
+                  Spacer(Modifier.width(8.dp))
+                }
+                Text(
+                  text = info.countdown,
+                  color = info.accent,
+                  fontFamily = JetBrainsMonoFamily,
+                  fontWeight = FontWeight.Bold,
+                  fontSize = ((if (isCompact) 17f else 22f) * scale).sp,
+                )
+              }
+            }
+          }
+
+          WidgetBlockType.PROGRESS -> {
+            if (info.progress != null) {
+              Box(
+                modifier =
+                  Modifier.fillMaxWidth()
+                    .height(6.dp)
+                    .clip(CircleShape)
+                    .background(primaryText.copy(alpha = 0.16f))
+              ) {
+                Box(
+                  modifier =
+                    Modifier.fillMaxWidth(info.progress.coerceIn(0.03f, 1f))
+                      .height(6.dp)
+                      .clip(CircleShape)
+                      .background(info.accent)
+                )
+              }
+            }
+          }
+
+          WidgetBlockType.NEXT_LESSON -> {
+            if (info.nextLine != null) {
+              Text(
+                text = info.nextLine,
+                color = mutedText,
+                fontFamily = ManropeFamily,
+                fontSize = (11f * scale).sp,
+                textAlign = textAlign,
+                modifier = Modifier.fillMaxWidth(),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+            }
+          }
+
+          WidgetBlockType.UPCOMING_LIST -> {
+            val upcomingList =
+              when (status) {
+                is ScheduleStatus.InLesson ->
+                  status.todaySchedule.filter { it.lesson.lessonNumber > status.current.lesson.lessonNumber }
+                is ScheduleStatus.InBreak ->
+                  status.todaySchedule.filter { it.lesson.lessonNumber >= status.next.lesson.lessonNumber }
+                is ScheduleStatus.BeforeSchool -> status.todaySchedule
+                is ScheduleStatus.AfterSchool -> emptyList()
+              }.take(4)
+
+            if (upcomingList.isNotEmpty()) {
+              Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+                horizontalAlignment = horizontalAlign,
+              ) {
+                upcomingList.forEach { item ->
+                  val roomStr =
+                    if (style.showRoomNumber && item.lesson.room.isNotBlank()) " • ${item.lesson.room}"
+                    else ""
+                  val startStr = "%02d:%02d".format(item.bell.startHour, item.bell.startMinute)
+                  Text(
+                    text = "${item.lesson.lessonNumber}. $startStr  ${item.lesson.subject}$roomStr",
+                    color = mutedText,
+                    fontFamily = ManropeFamily,
+                    fontSize = (11f * scale).sp,
+                    textAlign = textAlign,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                }
+              }
             }
           }
         }
@@ -406,14 +416,6 @@ private fun WidgetPreviewCard(
     }
   }
 }
-
-private data class CompactInfo(
-  val badge: String,
-  val accent: Color,
-  val countdown: String?,
-  val title: String,
-  val subtitle: String,
-)
 
 private data class BadgeInfo(
   val badge: String,
@@ -425,57 +427,6 @@ private data class BadgeInfo(
   val progress: Float?,
   val nextLine: String?,
 )
-
-private fun extractCompactDisplay(
-  status: ScheduleStatus,
-  style: WidgetStyleConfig,
-  lessonAccent: Color,
-  breakAccent: Color,
-): CompactInfo =
-  when (status) {
-    is ScheduleStatus.InLesson -> {
-      val room =
-        if (style.showRoomNumber && status.current.lesson.room.isNotBlank())
-          "каб. ${status.current.lesson.room}"
-        else "—"
-      val next = status.next?.lesson?.subject ?: "Конец дня"
-      CompactInfo(
-        badge = "УРОК ${status.current.lesson.lessonNumber}",
-        accent = lessonAccent,
-        countdown = ScheduleTimeCalculator.formatCountdown(status.remainingMillis),
-        title = status.current.lesson.subject,
-        subtitle = "$room • Далее: $next",
-      )
-    }
-    is ScheduleStatus.InBreak ->
-      CompactInfo(
-        badge = "ПЕРЕМЕНА ${status.breakMinutes}м",
-        accent = breakAccent,
-        countdown = ScheduleTimeCalculator.formatCountdown(status.remainingMillis),
-        title = "-> ${status.next.lesson.subject}",
-        subtitle =
-          if (style.showRoomNumber && status.next.lesson.room.isNotBlank())
-            "каб. ${status.next.lesson.room} • Урок ${status.next.lesson.lessonNumber}"
-          else "Урок ${status.next.lesson.lessonNumber}",
-      )
-    is ScheduleStatus.BeforeSchool ->
-      CompactInfo(
-        badge = "ДО УРОКОВ",
-        accent = lessonAccent,
-        countdown = ScheduleTimeCalculator.formatCountdown(status.remainingMillis),
-        title = status.first.lesson.subject,
-        subtitle =
-          "в %02d:%02d".format(status.first.bell.startHour, status.first.bell.startMinute),
-      )
-    is ScheduleStatus.AfterSchool ->
-      CompactInfo(
-        badge = if (status.isDayOff) "ВЫХОДНОЙ" else "КОНЕЦ ДНЯ",
-        accent = lessonAccent,
-        countdown = null,
-        title = status.nextDayFirstLesson?.subject ?: "Нет уроков",
-        subtitle = status.nextDayLabel,
-      )
-  }
 
 private fun extractBadgeAndColors(
   status: ScheduleStatus,
@@ -506,8 +457,8 @@ private fun extractBadgeAndColors(
         title = status.current.lesson.subject,
         subtitle = "${status.current.bell.formattedRange()}$room",
         countdownLabel =
-          if (style.countdownFocus == CountdownFocus.BREAK_PRIORITY) "до перемены"
-          else "до звонка",
+          if (style.countdownFocus == CountdownFocus.BREAK_PRIORITY) "До перемены:"
+          else "До звонка:",
         countdown = ScheduleTimeCalculator.formatCountdown(status.remainingMillis),
         progress = status.progress,
         nextLine = nextLine,
@@ -522,7 +473,7 @@ private fun extractBadgeAndColors(
         accent = breakAccent,
         title = "Перемена",
         subtitle = "Далее (${next.lessonNumber}): ${next.subject}$room",
-        countdownLabel = "перемена закончится",
+        countdownLabel = "Перемена закончится:",
         countdown = ScheduleTimeCalculator.formatCountdown(status.remainingMillis),
         progress = status.progress,
         nextLine =
@@ -539,7 +490,7 @@ private fun extractBadgeAndColors(
         title = first.subject,
         subtitle =
           "1 урок в ${"%02d:%02d".format(status.first.bell.startHour, status.first.bell.startMinute)}$room",
-        countdownLabel = "до 1-го звонка",
+        countdownLabel = "До 1-го звонка:",
         countdown = ScheduleTimeCalculator.formatCountdown(status.remainingMillis),
         progress = null,
         nextLine = "Всего сегодня уроков: ${status.todaySchedule.size}",
