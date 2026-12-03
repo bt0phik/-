@@ -231,13 +231,13 @@ fun MoyaShkolaScreen(
             Text("Вставить")
           }
           OutlinedButton(
-            onClick = { filePicker.launch(arrayOf("text/*", "text/calendar", "*/*")) },
+            onClick = { filePicker.launch(arrayOf("text/*", "text/calendar", "text/html", "*/*")) },
             modifier = Modifier.weight(1f).testTag("pick_ics_file_button"),
             shape = RoundedCornerShape(12.dp),
           ) {
             Icon(Icons.Rounded.FileOpen, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(6.dp))
-            Text("Файл .ics/.txt")
+            Text("Файл .ics/.html")
           }
         }
 

@@ -19,24 +19,35 @@ object MoyaShkolaParser {
   private val roomRegex =
     Regex("""(?i)(?:каб\.?|кабинет|к\.|ауд\.?)\s*([а-яa-z0-9\-/]+)""")
 
+  private val standaloneLessonNumRegex = Regex("""^(?:(\d{1,2})\s*(?:урок|пара)|(?:урок|пара)\s*(\d{1,2})|(\d{1,2}))$""", RegexOption.IGNORE_CASE)
+
   fun parse(rawText: String, fallbackDayOfWeek: Int = 1): ParsedScheduleResult {
-    val trimmed = rawText.trim()
-    if (trimmed.isEmpty()) {
+    val initial = rawText.trim()
+    if (initial.isEmpty()) {
       return ParsedScheduleResult(emptyList(), emptyList(), emptySet(), "Пустой текст")
     }
 
     if (
-      trimmed.contains("BEGIN:VCALENDAR", ignoreCase = true) ||
-        trimmed.contains("BEGIN:VEVENT", ignoreCase = true)
+      initial.contains("BEGIN:VCALENDAR", ignoreCase = true) ||
+        initial.contains("BEGIN:VEVENT", ignoreCase = true)
     ) {
-      return parseIcs(trimmed)
+      return parseIcs(initial)
     }
+
+    val trimmed =
+      if (initial.contains("<html", ignoreCase = true) || initial.contains("<div", ignoreCase = true) || initial.contains("<tr", ignoreCase = true)) {
+        stripHtmlToLines(initial)
+      } else {
+        initial
+      }
 
     val lessons = mutableListOf<LessonEntity>()
     val bellsMap = linkedMapOf<Int, BellSlotEntity>()
     var currentDay = fallbackDayOfWeek.coerceIn(1, 6)
     var autoLessonCounter = 1
     var pendingTimeSlot: BellSlotEntity? = null
+    var pendingLessonNumber: Int? = null
+    var pendingRoom: String = ""
 
     val lines = trimmed.lines().map { it.trim() }.filter { it.isNotEmpty() }
     for (line in lines) {
@@ -45,10 +56,25 @@ object MoyaShkolaParser {
         currentDay = detectedDay
         autoLessonCounter = 1
         pendingTimeSlot = null
+        pendingLessonNumber = null
+        pendingRoom = ""
         continue
       }
 
       if (isNoiseUiLine(line)) continue
+
+      // Standalone "1", "1 урок", "Урок 1"
+      val standaloneNum = standaloneLessonNumRegex.find(line)
+      if (standaloneNum != null) {
+        val n =
+          (standaloneNum.groupValues[1].ifEmpty {
+            standaloneNum.groupValues[2].ifEmpty { standaloneNum.groupValues[3] }
+          }).toIntOrNull()
+        if (n != null && n in 1..10) {
+          pendingLessonNumber = n
+        }
+        continue
+      }
 
       val timeMatch = timeRangeRegex.find(line)
       var cleaned =
@@ -81,6 +107,8 @@ object MoyaShkolaParser {
           .replace(Regex("""\s{2,}"""), " ")
           .trim(' ', '-', '–', '.', ':')
 
+      val effectiveNumHint = lessonNum ?: pendingLessonNumber ?: autoLessonCounter
+
       val parsedTimeBell =
         timeMatch?.let { tm ->
           val sh = tm.groupValues[1].toIntOrNull() ?: 8
@@ -91,7 +119,7 @@ object MoyaShkolaParser {
           val es = tm.groupValues[6].toIntOrNull() ?: 0
           if (sh in 7..21 && eh in 7..22 && sm in 0..59 && em in 0..59 && ss in 0..59 && es in 0..59) {
             BellSlotEntity(
-              lessonNumber = (lessonNum ?: autoLessonCounter).coerceIn(1, 8),
+              lessonNumber = effectiveNumHint.coerceIn(1, 10),
               startHour = sh,
               startMinute = sm,
               endHour = eh,
@@ -102,19 +130,34 @@ object MoyaShkolaParser {
           } else null
         }
 
-      // In web portals like Моя школа, time range can be on its own line right before subject line
+      // If the line had only time/room/number without a subject name
       if (subject.length < 2) {
         if (parsedTimeBell != null) {
           pendingTimeSlot = parsedTimeBell
         }
+        if (lessonNum != null) {
+          pendingLessonNumber = lessonNum
+        }
+        if (room.isNotBlank()) {
+          val last = lessons.lastOrNull()
+          if (last != null && last.dayOfWeek == currentDay && last.room.isBlank() && pendingTimeSlot == null) {
+            lessons[lessons.lastIndex] = last.copy(room = room)
+          } else {
+            pendingRoom = room
+          }
+        }
         continue
       }
 
-      val resolvedNumber = (lessonNum ?: autoLessonCounter).coerceIn(1, 8)
-      autoLessonCounter = (resolvedNumber + 1).coerceAtMost(8)
+      val resolvedNumber = effectiveNumHint.coerceIn(1, 10)
+      autoLessonCounter = (resolvedNumber + 1).coerceAtMost(10)
 
       val effectiveBell = parsedTimeBell ?: pendingTimeSlot?.copy(lessonNumber = resolvedNumber)
+      val effectiveRoom = room.ifBlank { pendingRoom }
       pendingTimeSlot = null
+      pendingLessonNumber = null
+      pendingRoom = ""
+
       if (effectiveBell != null) {
         val existing = bellsMap[resolvedNumber]
         val hasMorePrecision =
@@ -132,7 +175,7 @@ object MoyaShkolaParser {
           dayOfWeek = currentDay,
           lessonNumber = resolvedNumber,
           subject = subject.replaceFirstChar { it.uppercaseChar() },
-          room = room,
+          room = effectiveRoom,
           teacher = "",
         )
       )
@@ -154,25 +197,44 @@ object MoyaShkolaParser {
     )
   }
 
+  private fun stripHtmlToLines(html: String): String {
+    return html
+      .replace(Regex("(?is)<(script|style)[^>]*>.*?</\\1>"), "\n")
+      .replace(Regex("(?i)</(tr|div|p|li|h1|h2|h3|h4|section|article|br)>"), "\n")
+      .replace(Regex("(?i)<td[^>]*>"), " ")
+      .replace(Regex("<[^>]+>"), " ")
+      .replace("&nbsp;", " ")
+      .replace("&ndash;", "-")
+      .replace("&mdash;", "-")
+      .replace("&amp;", "&")
+  }
+
   private fun isNoiseUiLine(line: String): Boolean {
     val l = line.lowercase()
     return l == "расписание" ||
+      l == "расписание уроков" ||
       l == "урок" ||
+      l == "уроки" ||
       l == "домашнее задание" ||
       l == "д/з" ||
       l == "оценки" ||
-      l.startsWith("перемена")
+      l == "звонки" ||
+      l == "подробнее" ||
+      l == "сегодня" ||
+      l.startsWith("перемена") ||
+      l.startsWith("текущая неделя")
   }
 
   private fun detectDayHeader(line: String): Int? {
     val lower = line.lowercase().trim(' ', ':', '-', '—', '.')
+    if (lower.length > 42) return null
     return when {
-      lower.startsWith("понедельник") || lower == "пн" || lower.startsWith("пн,") || lower.startsWith("пн ") -> 1
-      lower.startsWith("вторник") || lower == "вт" || lower.startsWith("вт,") || lower.startsWith("вт ") -> 2
-      lower.startsWith("среда") || lower == "ср" || lower.startsWith("ср,") || lower.startsWith("ср ") -> 3
-      lower.startsWith("четверг") || lower == "чт" || lower.startsWith("чт,") || lower.startsWith("чт ") -> 4
-      lower.startsWith("пятница") || lower == "пт" || lower.startsWith("пт,") || lower.startsWith("пт ") -> 5
-      lower.startsWith("суббота") || lower == "сб" || lower.startsWith("сб,") || lower.startsWith("сб ") -> 6
+      lower.contains("понедельник") || lower == "пн" || lower.startsWith("пн,") || lower.startsWith("пн ") -> 1
+      lower.contains("вторник") || lower == "вт" || lower.startsWith("вт,") || lower.startsWith("вт ") -> 2
+      lower.contains("среда") || lower.contains("среду") || lower == "ср" || lower.startsWith("ср,") || lower.startsWith("ср ") -> 3
+      lower.contains("четверг") || lower == "чт" || lower.startsWith("чт,") || lower.startsWith("чт ") -> 4
+      lower.contains("пятница") || lower.contains("пятницу") || lower == "пт" || lower.startsWith("пт,") || lower.startsWith("пт ") -> 5
+      lower.contains("суббота") || lower.contains("субботу") || lower == "сб" || lower.startsWith("сб,") || lower.startsWith("сб ") -> 6
       else -> null
     }
   }

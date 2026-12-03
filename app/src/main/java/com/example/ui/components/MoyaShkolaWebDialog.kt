@@ -39,6 +39,7 @@ import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
@@ -73,6 +74,22 @@ private val portalShortcuts =
     PortalShortcut("Моя школа (МО)", "https://authedu.mosreg.ru/"),
   )
 
+private val russianPortalSuffixes =
+  listOf(
+    "edu.ru",
+    "gosuslugi.ru",
+    "gu-st.ru",
+    "mos.ru",
+    "mosreg.ru",
+    "dnevnik.ru",
+    "sferum.ru",
+  )
+
+private data class PendingSslPrompt(
+  val host: String,
+  val handler: SslErrorHandler,
+)
+
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun MoyaShkolaWebDialog(
@@ -84,20 +101,33 @@ fun MoyaShkolaWebDialog(
   var pageTitle by remember { mutableStateOf("Моя школа") }
   var isLoading by remember { mutableStateOf(true) }
   var loadErrorMessage by remember { mutableStateOf<String?>(null) }
+  var pendingSslPrompt by remember { mutableStateOf<PendingSslPrompt?>(null) }
+  var sessionTrustedRussianCa by remember { mutableStateOf(false) }
   var webViewRef by remember { mutableStateOf<WebView?>(null) }
+
+  val closeDialog = {
+    pendingSslPrompt?.handler?.cancel()
+    pendingSslPrompt = null
+    onDismiss()
+  }
 
   BackHandler {
     val wv = webViewRef
-    if (wv != null && wv.canGoBack()) {
+    if (pendingSslPrompt != null) {
+      pendingSslPrompt?.handler?.cancel()
+      pendingSslPrompt = null
+    } else if (wv != null && wv.canGoBack()) {
       loadErrorMessage = null
       wv.goBack()
     } else {
-      onDismiss()
+      closeDialog()
     }
   }
 
   DisposableEffect(Unit) {
     onDispose {
+      pendingSslPrompt?.handler?.cancel()
+      pendingSslPrompt = null
       webViewRef?.let { wv ->
         runCatching {
           wv.stopLoading()
@@ -120,7 +150,7 @@ fun MoyaShkolaWebDialog(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
       ) {
-        IconButton(onClick = onDismiss, modifier = Modifier.testTag("close_moya_shkola_web")) {
+        IconButton(onClick = closeDialog, modifier = Modifier.testTag("close_moya_shkola_web")) {
           Icon(Icons.Rounded.Close, contentDescription = "Закрыть")
         }
         IconButton(
@@ -153,6 +183,7 @@ fun MoyaShkolaWebDialog(
         IconButton(
           onClick = {
             loadErrorMessage = null
+            pendingSslPrompt = null
             webViewRef?.reload()
           },
         ) {
@@ -173,6 +204,8 @@ fun MoyaShkolaWebDialog(
             selected = currentUrl.startsWith(portal.url),
             onClick = {
               loadErrorMessage = null
+              pendingSslPrompt?.handler?.cancel()
+              pendingSslPrompt = null
               currentUrl = portal.url
               webViewRef?.loadUrl(portal.url)
             },
@@ -192,6 +225,7 @@ fun MoyaShkolaWebDialog(
             createSafeWebView(
               context = ctx,
               initialUrl = currentUrl,
+              isRussianCaTrusted = { sessionTrustedRussianCa },
               onTitle = { pageTitle = it },
               onPageStarted = { url ->
                 isLoading = true
@@ -202,6 +236,14 @@ fun MoyaShkolaWebDialog(
                 isLoading = false
                 if (!url.isNullOrBlank()) currentUrl = url
               },
+              onSslPrompt = { host, handler ->
+                isLoading = false
+                if (pendingSslPrompt == null) {
+                  pendingSslPrompt = PendingSslPrompt(host = host, handler = handler)
+                } else {
+                  handler.cancel()
+                }
+              },
               onError = { msg ->
                 isLoading = false
                 loadErrorMessage = msg
@@ -211,8 +253,8 @@ fun MoyaShkolaWebDialog(
           },
         )
 
-        val err = loadErrorMessage
-        if (err != null) {
+        val sslPrompt = pendingSslPrompt
+        if (sslPrompt != null) {
           Surface(
             modifier = Modifier.fillMaxSize().padding(16.dp),
             shape = RoundedCornerShape(20.dp),
@@ -225,41 +267,107 @@ fun MoyaShkolaWebDialog(
               horizontalAlignment = Alignment.CenterHorizontally,
             ) {
               Icon(
-                imageVector = Icons.Rounded.WarningAmber,
+                imageVector = Icons.Rounded.VerifiedUser,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.error,
-                modifier = Modifier.size(44.dp),
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(46.dp),
               )
               Spacer(Modifier.size(12.dp))
               Text(
-                text = "Не удалось загрузить страницу внутри приложения",
+                text = "Сертификат Минцифры для ${sslPrompt.host}",
                 style = MaterialTheme.typography.titleMedium,
               )
               Spacer(Modifier.size(8.dp))
               Text(
-                text = err,
+                text =
+                  "На телефоне нет встроенного российского корневого сертификата для WebView. Разрешите открыть официальный портал «${sslPrompt.host}» в этой сессии, чтобы войти и автоматически считать расписание.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
               )
-              Spacer(Modifier.size(16.dp))
-              Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedButton(
-                  onClick = {
-                    loadErrorMessage = null
-                    isLoading = true
-                    webViewRef?.loadUrl(currentUrl)
-                  },
-                ) {
-                  Text("Повторить")
-                }
-                Button(onClick = { openExternalBrowser(context, currentUrl) }) {
-                  Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
-                  )
-                  Spacer(Modifier.width(6.dp))
-                  Text("Открыть в браузере")
+              Spacer(Modifier.size(18.dp))
+              Button(
+                onClick = {
+                  sessionTrustedRussianCa = true
+                  isLoading = true
+                  sslPrompt.handler.proceed()
+                  pendingSslPrompt = null
+                },
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth().testTag("trust_russian_portal_ssl_button"),
+              ) {
+                Text("Доверить и открыть ${sslPrompt.host}")
+              }
+              Spacer(Modifier.size(8.dp))
+              OutlinedButton(
+                onClick = {
+                  sslPrompt.handler.cancel()
+                  pendingSslPrompt = null
+                  openExternalBrowser(context, currentUrl)
+                },
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth(),
+              ) {
+                Icon(
+                  imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                  contentDescription = null,
+                  modifier = Modifier.size(18.dp),
+                )
+                Spacer(Modifier.width(6.dp))
+                Text("Открыть в Яндекс / Chrome")
+              }
+            }
+          }
+        } else {
+          val err = loadErrorMessage
+          if (err != null) {
+            Surface(
+              modifier = Modifier.fillMaxSize().padding(16.dp),
+              shape = RoundedCornerShape(20.dp),
+              color = MaterialTheme.colorScheme.surface,
+              tonalElevation = 4.dp,
+            ) {
+              Column(
+                modifier = Modifier.fillMaxSize().padding(20.dp),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally,
+              ) {
+                Icon(
+                  imageVector = Icons.Rounded.WarningAmber,
+                  contentDescription = null,
+                  tint = MaterialTheme.colorScheme.error,
+                  modifier = Modifier.size(44.dp),
+                )
+                Spacer(Modifier.size(12.dp))
+                Text(
+                  text = "Не удалось загрузить страницу внутри приложения",
+                  style = MaterialTheme.typography.titleMedium,
+                )
+                Spacer(Modifier.size(8.dp))
+                Text(
+                  text = err,
+                  style = MaterialTheme.typography.bodyMedium,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.size(16.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                  OutlinedButton(
+                    onClick = {
+                      loadErrorMessage = null
+                      isLoading = true
+                      webViewRef?.loadUrl(currentUrl)
+                    },
+                  ) {
+                    Text("Повторить")
+                  }
+                  Button(onClick = { openExternalBrowser(context, currentUrl) }) {
+                    Icon(
+                      imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                      contentDescription = null,
+                      modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text("Открыть в браузере")
+                  }
                 }
               }
             }
@@ -287,14 +395,49 @@ fun MoyaShkolaWebDialog(
               val js =
                 """
                 (function() {
-                  var rows = [];
-                  var tables = document.querySelectorAll('table tr, [class*="schedule"] [class*="row"], [class*="lesson"], [data-testid*="lesson"]');
-                  tables.forEach(function(el) {
-                    var t = (el.innerText || '').trim().replace(/\s+/g, ' ');
-                    if (t.length > 2) rows.push(t);
-                  });
-                  var bodyText = (document.body && document.body.innerText) ? document.body.innerText : '';
-                  return rows.length >= 3 ? rows.join('\n') + '\n' + bodyText : bodyText;
+                  function collectDoc(doc) {
+                    if (!doc || !doc.body) return '';
+                    var out = [];
+                    var timeRe = /\b\d{1,2}[:.]\d{2}\s*[-–—]\s*\d{1,2}[:.]\d{2}\b/;
+                    var dayRe = /(понедельник|вторник|среда|четверг|пятница|суббота)/i;
+                    var candidates = doc.querySelectorAll('tr, li, section, article, div');
+                    var seen = {};
+                    for (var i = 0; i < candidates.length; i++) {
+                      var el = candidates[i];
+                      var txt = (el.innerText || '').trim();
+                      if (!txt || txt.length > 260) continue;
+                      var single = txt.replace(/\s+/g, ' ');
+                      if (dayRe.test(single) && single.length <= 45) {
+                        if (!seen[single]) { seen[single] = true; out.push(single); }
+                      } else if (timeRe.test(single) && !el.querySelector('tr')) {
+                        var hasChildWithTime = false;
+                        var children = el.children || [];
+                        for (var c = 0; c < children.length; c++) {
+                          var ct = (children[c].innerText || '');
+                          if (timeRe.test(ct) && ct.length > 15 && ct.length < single.length - 4) {
+                            hasChildWithTime = true;
+                            break;
+                          }
+                        }
+                        if (!hasChildWithTime && !seen[single]) {
+                          seen[single] = true;
+                          out.push(single);
+                        }
+                      }
+                    }
+                    var raw = (doc.body.innerText || '').trim();
+                    return out.length >= 2 ? (out.join('\n') + '\n' + raw) : raw;
+                  }
+                  var parts = [collectDoc(document)];
+                  var frames = document.querySelectorAll('iframe');
+                  for (var f = 0; f < frames.length; f++) {
+                    try {
+                      var fd = frames[f].contentDocument || (frames[f].contentWindow && frames[f].contentWindow.document);
+                      var ft = collectDoc(fd);
+                      if (ft) parts.push(ft);
+                    } catch (e) {}
+                  }
+                  return parts.filter(Boolean).join('\n');
                 })();
                 """
                   .trimIndent()
@@ -305,7 +448,7 @@ fun MoyaShkolaWebDialog(
                 onExtractedText(decoded)
               }
             },
-            enabled = webViewRef != null,
+            enabled = webViewRef != null && pendingSslPrompt == null,
             shape = RoundedCornerShape(14.dp),
             modifier = Modifier.fillMaxWidth().testTag("extract_moya_shkola_page_button"),
           ) {
@@ -323,13 +466,21 @@ fun MoyaShkolaWebDialog(
   }
 }
 
+private fun isKnownRussianPortalHost(urlStr: String?): String? {
+  val host = runCatching { Uri.parse(urlStr ?: return null).host?.lowercase() }.getOrNull() ?: return null
+  val matched = russianPortalSuffixes.any { suffix -> host == suffix || host.endsWith(".$suffix") }
+  return if (matched) host else null
+}
+
 @SuppressLint("SetJavaScriptEnabled")
 private fun createSafeWebView(
   context: Context,
   initialUrl: String,
+  isRussianCaTrusted: () -> Boolean,
   onTitle: (String) -> Unit,
   onPageStarted: (String?) -> Unit,
   onPageFinished: (String?) -> Unit,
+  onSslPrompt: (String, SslErrorHandler) -> Unit,
   onError: (String) -> Unit,
   onCreated: (WebView) -> Unit,
 ): android.view.View {
@@ -377,7 +528,6 @@ private fun createSafeWebView(
             if (scheme == "http" || scheme == "https") {
               return false
             }
-            // Handle intent:// or gosuslugi:// links via system apps without crashing WebView
             runCatching {
               val intent =
                 if (scheme == "intent") {
@@ -407,7 +557,7 @@ private fun createSafeWebView(
             if (request?.isForMainFrame == true) {
               val desc = error?.description?.toString().orEmpty()
               onError(
-                "Ошибка загрузки ($desc). Попробуйте нажать «Открыть в браузере» или выберите другой портал сверху."
+                "Ошибка загрузки ($desc). Проверьте интернет или попробуйте другой портал сверху."
               )
             }
           }
@@ -417,10 +567,17 @@ private fun createSafeWebView(
             handler: SslErrorHandler?,
             error: SslError?,
           ) {
-            handler?.cancel()
-            onError(
-              "На устройстве отсутствует российский корневой сертификат (Минцифры) для встроенного WebView. Нажмите «Открыть в браузере» (Chrome/Яндекс) и скопируйте расписание оттуда."
-            )
+            if (handler == null) return
+            val portalHost = isKnownRussianPortalHost(error?.url)
+            if (portalHost != null) {
+              if (isRussianCaTrusted()) {
+                handler.proceed()
+              } else {
+                onSslPrompt(portalHost, handler)
+              }
+            } else {
+              handler.cancel()
+            }
           }
         }
 

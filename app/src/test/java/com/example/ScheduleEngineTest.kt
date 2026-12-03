@@ -119,4 +119,31 @@ class ScheduleEngineTest {
     assertEquals("410", parsed.lessons[2].room)
     assertEquals(2, parsed.bells.size)
   }
+
+  @Test
+  fun `parses multiline portal blocks with standalone numbers rooms and dates`() {
+    val raw =
+      """
+      Понедельник, 14 октября
+      1 урок
+      08:30 – 09:15
+      Алгебра
+      каб. 304
+      2 урок
+      09:25 – 10:10
+      Физика
+      каб. 402
+      """
+        .trimIndent()
+
+    val parsed = MoyaShkolaParser.parse(raw)
+    assertEquals(2, parsed.lessons.size)
+    assertEquals("Алгебра", parsed.lessons[0].subject)
+    assertEquals("304", parsed.lessons[0].room)
+    assertEquals(1, parsed.lessons[0].lessonNumber)
+    assertEquals("Физика", parsed.lessons[1].subject)
+    assertEquals("402", parsed.lessons[1].room)
+    assertEquals(2, parsed.lessons[1].lessonNumber)
+    assertEquals(2, parsed.bells.size)
+  }
 }
