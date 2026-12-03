@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -24,7 +23,7 @@ import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.FileOpen
-import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.School
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -52,6 +51,7 @@ import com.example.domain.ParsedScheduleResult
 import com.example.domain.ScheduleTimeCalculator
 import com.example.ui.InstalledMoyaShkolaApps
 import com.example.ui.MainViewModel
+import com.example.ui.components.MoyaShkolaWebDialog
 
 @Composable
 fun MoyaShkolaScreen(
@@ -66,6 +66,7 @@ fun MoyaShkolaScreen(
   val context = LocalContext.current
   val clipboardManager = LocalClipboardManager.current
   var replaceExistingDays by remember { mutableStateOf(true) }
+  var showWebPortal by remember { mutableStateOf(false) }
 
   val filePicker =
     rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -90,7 +91,7 @@ fun MoyaShkolaScreen(
       style = MaterialTheme.typography.headlineMedium,
     )
 
-    // Official App Launcher Card
+    // In-App Web Login + Official App Launcher Card
     Card(
       modifier = Modifier.fillMaxWidth(),
       shape = RoundedCornerShape(22.dp),
@@ -127,7 +128,7 @@ fun MoyaShkolaScreen(
                   installedApps.gosuslugiSchoolInstalled ->
                     "Установлено: Госуслуги Моя школа"
                   installedApps.dnevnikInstalled -> "Установлено: Моя школа Дневник"
-                  else -> "Приложение не найдено — можно открыть веб-портал"
+                  else -> "Войдите в веб-дневник прямо внутри приложения"
                 },
               style = MaterialTheme.typography.bodyMedium,
               color =
@@ -137,11 +138,25 @@ fun MoyaShkolaScreen(
           }
         }
 
+        Button(
+          onClick = { showWebPortal = true },
+          modifier = Modifier.fillMaxWidth().testTag("open_moya_shkola_webview"),
+          shape = RoundedCornerShape(14.dp),
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.Language,
+            contentDescription = null,
+            modifier = Modifier.size(18.dp),
+          )
+          Spacer(Modifier.width(8.dp))
+          Text("Войти в «Моя школа» и загрузить расписание")
+        }
+
         Row(
           modifier = Modifier.fillMaxWidth(),
           horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-          Button(
+          OutlinedButton(
             onClick = { launchMoyaShkolaApp(context, installedApps) },
             modifier = Modifier.weight(1f).testTag("open_moya_shkola_app"),
             shape = RoundedCornerShape(14.dp),
@@ -152,36 +167,13 @@ fun MoyaShkolaScreen(
               modifier = Modifier.size(18.dp),
             )
             Spacer(Modifier.width(6.dp))
-            Text(if (installedApps.anyInstalled) "Открыть" else "Веб-дневник")
+            Text(if (installedApps.anyInstalled) "Открыть приложение" else "В браузере")
           }
           OutlinedButton(
             onClick = { openUrl(context, MainViewModel.MOYA_SHKOLA_WEB_URL) },
             shape = RoundedCornerShape(14.dp),
           ) {
             Text("myschool.edu.ru")
-          }
-        }
-
-        Surface(
-          shape = RoundedCornerShape(12.dp),
-          color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-        ) {
-          Row(
-            modifier = Modifier.padding(12.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-          ) {
-            Icon(
-              imageVector = Icons.Rounded.Info,
-              contentDescription = null,
-              tint = MaterialTheme.colorScheme.primary,
-              modifier = Modifier.size(18.dp),
-            )
-            Text(
-              text =
-                "Прямой авто-вход в «Моя школа» закрыт системой ЕСИА (Госуслуги) без публичного API. Скопируйте расписание из дневника, поделитесь им в УрокВиджет или загрузите файл .ics/.txt ниже.",
-              style = MaterialTheme.typography.bodyMedium,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
           }
         }
 
@@ -218,7 +210,7 @@ fun MoyaShkolaScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
       ) {
         Text(
-          text = "Умный импорт расписания",
+          text = "Импорт расписания и звонков",
           style = MaterialTheme.typography.titleMedium,
         )
 
@@ -340,6 +332,16 @@ fun MoyaShkolaScreen(
         }
       }
     }
+  }
+
+  if (showWebPortal) {
+    MoyaShkolaWebDialog(
+      onDismiss = { showWebPortal = false },
+      onExtractedText = { extracted ->
+        showWebPortal = false
+        onImportTextChange(extracted)
+      },
+    )
   }
 }
 

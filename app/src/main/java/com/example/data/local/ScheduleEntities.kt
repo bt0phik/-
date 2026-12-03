@@ -25,9 +25,18 @@ data class BellSlotEntity(
   val startMinute: Int,
   val endHour: Int,
   val endMinute: Int,
+  val startSecond: Int = 0,
+  val endSecond: Int = 0,
 ) {
-  fun formattedRange(): String =
-    "%02d:%02d–%02d:%02d".format(startHour, startMinute, endHour, endMinute)
+  fun formattedStart(): String =
+    if (startSecond != 0) "%02d:%02d:%02d".format(startHour, startMinute, startSecond)
+    else "%02d:%02d".format(startHour, startMinute)
+
+  fun formattedEnd(): String =
+    if (endSecond != 0) "%02d:%02d:%02d".format(endHour, endMinute, endSecond)
+    else "%02d:%02d".format(endHour, endMinute)
+
+  fun formattedRange(): String = "${formattedStart()}–${formattedEnd()}"
 }
 
 @Dao
@@ -70,6 +79,9 @@ interface ScheduleDao {
 
   @Insert(onConflict = OnConflictStrategy.REPLACE)
   suspend fun insertBellSlots(slots: List<BellSlotEntity>)
+
+  @Query("DELETE FROM bell_slots")
+  suspend fun deleteAllBellSlots()
 
   @Query("SELECT COUNT(*) FROM bell_slots")
   suspend fun countBellSlots(): Int

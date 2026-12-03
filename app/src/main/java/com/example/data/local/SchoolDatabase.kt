@@ -4,10 +4,12 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
   entities = [LessonEntity::class, BellSlotEntity::class],
-  version = 1,
+  version = 2,
   exportSchema = false,
 )
 abstract class SchoolDatabase : RoomDatabase() {
@@ -15,6 +17,16 @@ abstract class SchoolDatabase : RoomDatabase() {
 
   companion object {
     @Volatile private var INSTANCE: SchoolDatabase? = null
+
+    private val MIGRATION_1_2 =
+      object : Migration(1, 2) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+          db.execSQL(
+            "ALTER TABLE bell_slots ADD COLUMN startSecond INTEGER NOT NULL DEFAULT 0"
+          )
+          db.execSQL("ALTER TABLE bell_slots ADD COLUMN endSecond INTEGER NOT NULL DEFAULT 0")
+        }
+      }
 
     fun getInstance(context: Context): SchoolDatabase {
       return INSTANCE
@@ -25,6 +37,7 @@ abstract class SchoolDatabase : RoomDatabase() {
                 SchoolDatabase::class.java,
                 "school_widget_db",
               )
+              .addMigrations(MIGRATION_1_2)
               .build()
               .also { INSTANCE = it }
         }

@@ -275,6 +275,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
   }
 
+  fun applySharedBundle(
+    bundle: com.example.domain.SharedConfigBundle,
+    importStyle: Boolean,
+    importLessons: Boolean,
+    importBells: Boolean,
+  ) {
+    viewModelScope.launch {
+      repo.applySharedBundle(
+        style = if (importStyle) bundle.style else null,
+        bells = if (importBells) bundle.bells else null,
+        lessons = if (importLessons) bundle.lessons else null,
+      )
+      ScheduleWidgetReceiver.requestUpdateAll(getApplication())
+      _snackbarMessage.value = "Настройки из кода успешно применены"
+    }
+  }
+
+  fun showMessage(message: String) {
+    _snackbarMessage.value = message
+  }
+
   fun refreshWidgetsNow() {
     viewModelScope.launch {
       ScheduleWidgetReceiver.requestUpdateAll(getApplication())

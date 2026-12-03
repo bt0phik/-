@@ -1,6 +1,12 @@
 package com.example.ui.screens
 
+import android.app.AlarmManager
+import android.content.Context
+import android.content.Intent
 import android.graphics.Color as AndroidColor
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -26,6 +32,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AddToHomeScreen
+import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.BorderStyle
@@ -33,6 +40,7 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Colorize
 import androidx.compose.material.icons.rounded.DragIndicator
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.RoundedCorner
 import androidx.compose.material.icons.rounded.Tune
@@ -52,6 +60,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -67,10 +76,16 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.data.local.BellSlotEntity
+import com.example.data.local.LessonEntity
 import com.example.data.model.BlockAlignment
 import com.example.data.model.BorderStyle
 import com.example.data.model.CornerStyle
@@ -81,10 +96,12 @@ import com.example.data.model.WidgetPreset
 import com.example.data.model.WidgetPresets
 import com.example.data.model.WidgetStyleConfig
 import com.example.domain.ScheduleStatus
+import com.example.domain.SharedConfigBundle
 import com.example.ui.PreviewSizeMode
 import com.example.ui.PreviewTimeMode
 import com.example.ui.components.LiveWidgetPreviewStage
 import com.example.ui.components.RgbColorPickerDialog
+import com.example.ui.components.ShareCodeDialog
 import kotlin.math.roundToInt
 
 private val bgPalette =
@@ -108,6 +125,8 @@ private data class ActiveRgbTarget(
 @Composable
 fun WidgetStudioScreen(
   style: WidgetStyleConfig,
+  bells: List<BellSlotEntity>,
+  lessons: List<LessonEntity>,
   previewStatus: ScheduleStatus,
   previewSize: PreviewSizeMode,
   previewTimeMode: PreviewTimeMode,
@@ -116,16 +135,39 @@ fun WidgetStudioScreen(
   onApplyPreset: (WidgetPreset) -> Unit,
   onUpdateStyle: ((WidgetStyleConfig) -> WidgetStyleConfig) -> Unit,
   onPinWidgetClick: () -> Unit,
+  onApplySharedBundle: (SharedConfigBundle, Boolean, Boolean, Boolean) -> Unit,
+  onShowMessage: (String) -> Unit,
   modifier: Modifier = Modifier,
 ) {
+  val context = LocalContext.current
+  val lifecycleOwner = LocalLifecycleOwner.current
   var activeSection by remember { mutableIntStateOf(0) }
   var rgbTarget by remember { mutableStateOf<ActiveRgbTarget?>(null) }
+  var showShareCodeDialog by remember { mutableStateOf(false) }
+
+  fun checkNeedsExactAlarm(): Boolean =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+      val am = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
+      am != null && !am.canScheduleExactAlarms()
+    } else false
+
+  var needsExactAlarmPermission by remember { mutableStateOf(checkNeedsExactAlarm()) }
+
+  DisposableEffect(lifecycleOwner) {
+    val observer = LifecycleEventObserver { _, event ->
+      if (event == Lifecycle.Event.ON_RESUME) {
+        needsExactAlarmPermission = checkNeedsExactAlarm()
+      }
+    }
+    lifecycleOwner.lifecycle.addObserver(observer)
+    onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+  }
 
   Column(
     modifier = modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp),
     verticalArrangement = Arrangement.spacedBy(14.dp),
   ) {
-    // Top Header + Pin Widget Button
+    // Top Header + Share Code + Pin Widget Button
     Row(
       modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
       horizontalArrangement = Arrangement.SpaceBetween,
@@ -143,7 +185,21 @@ fun WidgetStudioScreen(
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
       }
-      Spacer(Modifier.width(8.dp))
+      Spacer(Modifier.width(6.dp))
+      OutlinedButton(
+        onClick = { showShareCodeDialog = true },
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier.testTag("open_share_code_button"),
+      ) {
+        Icon(
+          imageVector = Icons.Rounded.QrCode2,
+          contentDescription = "Код настроек",
+          modifier = Modifier.size(18.dp),
+        )
+        Spacer(Modifier.width(4.dp))
+        Text("Код")
+      }
+      Spacer(Modifier.width(6.dp))
       Button(
         onClick = onPinWidgetClick,
         shape = RoundedCornerShape(14.dp),
@@ -155,8 +211,50 @@ fun WidgetStudioScreen(
           contentDescription = null,
           modifier = Modifier.size(18.dp),
         )
-        Spacer(Modifier.width(6.dp))
+        Spacer(Modifier.width(4.dp))
         Text("На экран")
+      }
+    }
+
+    if (needsExactAlarmPermission && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+      Surface(
+        onClick = {
+          runCatching {
+            val intent =
+              Intent(
+                Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+                Uri.parse("package:${context.packageName}"),
+              ).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+            context.startActivity(intent)
+          }
+        },
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+      ) {
+        Row(
+          modifier = Modifier.padding(12.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.Alarm,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+          )
+          Column(modifier = Modifier.weight(1f)) {
+            Text(
+              text = "Разрешите точные будильники",
+              style = MaterialTheme.typography.labelLarge,
+              color = MaterialTheme.colorScheme.onSecondaryContainer,
+            )
+            Text(
+              text = "Нажмите, чтобы таймер на виджете переключался ровно в 00:00 без ухода в минус",
+              style = MaterialTheme.typography.bodyMedium,
+              color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f),
+            )
+          }
+        }
       }
     }
 
@@ -298,6 +396,7 @@ fun WidgetStudioScreen(
             ColorsAndBackgroundSection(
               style = style,
               onUpdateStyle = onUpdateStyle,
+              onPreviewModeHint = onSelectPreviewTimeMode,
               onOpenRgbPicker = { target -> rgbTarget = target },
             )
           2 ->
@@ -321,6 +420,20 @@ fun WidgetStudioScreen(
       onConfirm = { picked ->
         target.onApply(picked)
         rgbTarget = null
+      },
+    )
+  }
+
+  if (showShareCodeDialog) {
+    ShareCodeDialog(
+      style = style,
+      bells = bells,
+      lessons = lessons,
+      onDismiss = { showShareCodeDialog = false },
+      onCopiedNotification = { onShowMessage("Код настроек скопирован в буфер обмена") },
+      onApplyBundle = { bundle, applyS, applyL, applyB ->
+        onApplySharedBundle(bundle, applyS, applyL, applyB)
+        showShareCodeDialog = false
       },
     )
   }
@@ -676,6 +789,7 @@ private fun BorderSection(
 private fun ColorsAndBackgroundSection(
   style: WidgetStyleConfig,
   onUpdateStyle: ((WidgetStyleConfig) -> WidgetStyleConfig) -> Unit,
+  onPreviewModeHint: (PreviewTimeMode) -> Unit,
   onOpenRgbPicker: (ActiveRgbTarget) -> Unit,
 ) {
   ColorSwatchWithRgbRow(
@@ -762,10 +876,14 @@ private fun ColorsAndBackgroundSection(
     title = "Акцент (урок и таймер)",
     colors = accentPalette,
     selectedColor = style.accentColor,
-    onSelect = { col -> onUpdateStyle { it.copy(presetId = "custom", accentColor = col) } },
+    onSelect = { col ->
+      onPreviewModeHint(PreviewTimeMode.DEMO_LESSON)
+      onUpdateStyle { it.copy(presetId = "custom", accentColor = col) }
+    },
     onOpenRgb = {
       onOpenRgbPicker(
         ActiveRgbTarget("Акцент урока и таймера", style.accentColor) { picked ->
+          onPreviewModeHint(PreviewTimeMode.DEMO_LESSON)
           onUpdateStyle { it.copy(presetId = "custom", accentColor = picked) }
         }
       )
@@ -776,10 +894,14 @@ private fun ColorsAndBackgroundSection(
     title = "Акцент перемены",
     colors = accentPalette,
     selectedColor = style.breakAccentColor,
-    onSelect = { col -> onUpdateStyle { it.copy(presetId = "custom", breakAccentColor = col) } },
+    onSelect = { col ->
+      onPreviewModeHint(PreviewTimeMode.DEMO_BREAK)
+      onUpdateStyle { it.copy(presetId = "custom", breakAccentColor = col) }
+    },
     onOpenRgb = {
       onOpenRgbPicker(
         ActiveRgbTarget("Акцент перемены", style.breakAccentColor) { picked ->
+          onPreviewModeHint(PreviewTimeMode.DEMO_BREAK)
           onUpdateStyle { it.copy(presetId = "custom", breakAccentColor = picked) }
         }
       )

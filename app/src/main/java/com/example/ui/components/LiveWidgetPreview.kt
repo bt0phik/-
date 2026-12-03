@@ -397,7 +397,7 @@ private fun WidgetPreviewCard(
                   val roomStr =
                     if (style.showRoomNumber && item.lesson.room.isNotBlank()) " • ${item.lesson.room}"
                     else ""
-                  val startStr = "%02d:%02d".format(item.bell.startHour, item.bell.startMinute)
+                  val startStr = item.bell.formattedStart()
                   Text(
                     text = "${item.lesson.lessonNumber}. $startStr  ${item.lesson.subject}$roomStr",
                     color = mutedText,
@@ -445,7 +445,10 @@ private fun extractBadgeAndColors(
           val r =
             if (style.showRoomNumber && it.lesson.room.isNotBlank()) " • каб. ${it.lesson.room}"
             else ""
-          val br = status.nextBreakMinutes?.let { m -> " (перемена $m мин)" } ?: ""
+          val br =
+            status.nextBreakDurationMillis?.let { dur ->
+              " (перемена ${ScheduleTimeCalculator.formatBreakDuration((dur / 1000L).toInt())})"
+            } ?: ""
           "Далее: ${it.lesson.subject}$r$br"
         } ?: "Последний урок на сегодня"
       BadgeInfo(
@@ -468,16 +471,17 @@ private fun extractBadgeAndColors(
       val next = status.next.lesson
       val room =
         if (style.showRoomNumber && next.room.isNotBlank()) " • каб. ${next.room}" else ""
+      val breakLabel =
+        ScheduleTimeCalculator.formatBreakDuration((status.totalMillis / 1000L).toInt())
       BadgeInfo(
-        badge = "ПЕРЕМЕНА • ${status.breakMinutes} мин",
+        badge = "ПЕРЕМЕНА • $breakLabel",
         accent = breakAccent,
         title = "Перемена",
         subtitle = "Далее (${next.lessonNumber}): ${next.subject}$room",
         countdownLabel = "Перемена закончится:",
         countdown = ScheduleTimeCalculator.formatCountdown(status.remainingMillis),
         progress = status.progress,
-        nextLine =
-          "Начало в ${"%02d:%02d".format(status.next.bell.startHour, status.next.bell.startMinute)} • ${next.subject}$room",
+        nextLine = "Начало в ${status.next.bell.formattedStart()} • ${next.subject}$room",
       )
     }
     is ScheduleStatus.BeforeSchool -> {
@@ -488,8 +492,7 @@ private fun extractBadgeAndColors(
         badge = "ДО НАЧАЛА УРОКОВ",
         accent = lessonAccent,
         title = first.subject,
-        subtitle =
-          "1 урок в ${"%02d:%02d".format(status.first.bell.startHour, status.first.bell.startMinute)}$room",
+        subtitle = "1 урок в ${status.first.bell.formattedStart()}$room",
         countdownLabel = "До 1-го звонка:",
         countdown = ScheduleTimeCalculator.formatCountdown(status.remainingMillis),
         progress = null,

@@ -244,13 +244,15 @@ fun ScheduleEditorScreen(
         items(bells.indices.toList(), key = { idx -> bells[idx].lessonNumber }) { idx ->
           val slot = bells[idx]
           val nextSlot = bells.getOrNull(idx + 1)
-          val breakMins =
+          val breakSecs =
             nextSlot?.let {
-              (it.startHour * 60 + it.startMinute) - (slot.endHour * 60 + slot.endMinute)
+              val nextTotal = it.startHour * 3600 + it.startMinute * 60 + it.startSecond
+              val currTotal = slot.endHour * 3600 + slot.endMinute * 60 + slot.endSecond
+              nextTotal - currTotal
             }
           BellSlotCard(
             slot = slot,
-            breakAfterMinutes = breakMins?.takeIf { it > 0 },
+            breakAfterSeconds = breakSecs?.takeIf { it > 0 },
             onEdit = { editingBell = slot },
           )
         }
@@ -444,7 +446,7 @@ private fun LessonRowCard(
 @Composable
 private fun BellSlotCard(
   slot: BellSlotEntity,
-  breakAfterMinutes: Int?,
+  breakAfterSeconds: Int?,
   onEdit: () -> Unit,
 ) {
   Card(
@@ -463,9 +465,9 @@ private fun BellSlotCard(
           text = "${slot.lessonNumber} урок • ${slot.formattedRange()}",
           style = MaterialTheme.typography.titleMedium,
         )
-        if (breakAfterMinutes != null) {
+        if (breakAfterSeconds != null) {
           Text(
-            text = "Перемена после урока: $breakAfterMinutes мин",
+            text = "Перемена после урока: ${ScheduleTimeCalculator.formatBreakDuration(breakAfterSeconds)}",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.secondary,
           )
@@ -576,8 +578,10 @@ private fun EditBellDialog(
 ) {
   var startH by remember { mutableStateOf("%02d".format(initial.startHour)) }
   var startM by remember { mutableStateOf("%02d".format(initial.startMinute)) }
+  var startS by remember { mutableStateOf("%02d".format(initial.startSecond)) }
   var endH by remember { mutableStateOf("%02d".format(initial.endHour)) }
   var endM by remember { mutableStateOf("%02d".format(initial.endMinute)) }
+  var endS by remember { mutableStateOf("%02d".format(initial.endSecond)) }
 
   AlertDialog(
     onDismissRequest = onDismiss,
@@ -585,11 +589,11 @@ private fun EditBellDialog(
     text = {
       Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text("Начало урока", style = MaterialTheme.typography.labelLarge)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
           OutlinedTextField(
             value = startH,
             onValueChange = { startH = it.filter(Char::isDigit).take(2) },
-            label = { Text("Часы") },
+            label = { Text("Час") },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             singleLine = true,
             modifier = Modifier.weight(1f),
@@ -597,18 +601,26 @@ private fun EditBellDialog(
           OutlinedTextField(
             value = startM,
             onValueChange = { startM = it.filter(Char::isDigit).take(2) },
-            label = { Text("Минуты") },
+            label = { Text("Мин") },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             singleLine = true,
             modifier = Modifier.weight(1f),
           )
+          OutlinedTextField(
+            value = startS,
+            onValueChange = { startS = it.filter(Char::isDigit).take(2) },
+            label = { Text("Сек") },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            singleLine = true,
+            modifier = Modifier.weight(1f).testTag("bell_start_sec_input"),
+          )
         }
         Text("Конец урока", style = MaterialTheme.typography.labelLarge)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
           OutlinedTextField(
             value = endH,
             onValueChange = { endH = it.filter(Char::isDigit).take(2) },
-            label = { Text("Часы") },
+            label = { Text("Час") },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             singleLine = true,
             modifier = Modifier.weight(1f),
@@ -616,10 +628,18 @@ private fun EditBellDialog(
           OutlinedTextField(
             value = endM,
             onValueChange = { endM = it.filter(Char::isDigit).take(2) },
-            label = { Text("Минуты") },
+            label = { Text("Мин") },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             singleLine = true,
             modifier = Modifier.weight(1f),
+          )
+          OutlinedTextField(
+            value = endS,
+            onValueChange = { endS = it.filter(Char::isDigit).take(2) },
+            label = { Text("Сек") },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            singleLine = true,
+            modifier = Modifier.weight(1f).testTag("bell_end_sec_input"),
           )
         }
       }
@@ -629,10 +649,19 @@ private fun EditBellDialog(
         onClick = {
           val sh = (startH.toIntOrNull() ?: initial.startHour).coerceIn(0, 23)
           val sm = (startM.toIntOrNull() ?: initial.startMinute).coerceIn(0, 59)
+          val ss = (startS.toIntOrNull() ?: initial.startSecond).coerceIn(0, 59)
           val eh = (endH.toIntOrNull() ?: initial.endHour).coerceIn(0, 23)
           val em = (endM.toIntOrNull() ?: initial.endMinute).coerceIn(0, 59)
+          val es = (endS.toIntOrNull() ?: initial.endSecond).coerceIn(0, 59)
           onConfirm(
-            initial.copy(startHour = sh, startMinute = sm, endHour = eh, endMinute = em)
+            initial.copy(
+              startHour = sh,
+              startMinute = sm,
+              startSecond = ss,
+              endHour = eh,
+              endMinute = em,
+              endSecond = es,
+            )
           )
         }
       ) {

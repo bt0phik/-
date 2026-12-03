@@ -73,6 +73,11 @@ class MainActivity : ComponentActivity() {
     }
   }
 
+  override fun onResume() {
+    super.onResume()
+    viewModel.refreshWidgetsNow()
+  }
+
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
     handleShareIntent(intent)
@@ -184,6 +189,8 @@ private fun SchoolWidgetApp(viewModel: MainViewModel) {
           AppTab.STUDIO ->
             WidgetStudioScreen(
               style = widgetStyle,
+              bells = bells,
+              lessons = lessons,
               previewStatus = previewStatus,
               previewSize = previewSize,
               previewTimeMode = previewTimeMode,
@@ -197,6 +204,8 @@ private fun SchoolWidgetApp(viewModel: MainViewModel) {
                   scope.launch { snackbarHostState.showSnackbar(pinHint) }
                 }
               },
+              onApplySharedBundle = viewModel::applySharedBundle,
+              onShowMessage = viewModel::showMessage,
               modifier = contentModifier,
             )
           AppTab.SCHEDULE ->

@@ -86,6 +86,24 @@ class ScheduleRepository(
     styleRepository.saveImportNote(sourceLabel)
   }
 
+  suspend fun applySharedBundle(
+    style: WidgetStyleConfig?,
+    bells: List<BellSlotEntity>?,
+    lessons: List<LessonEntity>?,
+  ) {
+    if (style != null) {
+      styleRepository.saveStyle(style)
+    }
+    if (!bells.isNullOrEmpty()) {
+      dao.deleteAllBellSlots()
+      dao.insertBellSlots(bells)
+    }
+    if (!lessons.isNullOrEmpty()) {
+      dao.deleteAllLessons()
+      dao.insertLessons(lessons)
+    }
+  }
+
   companion object {
     @Volatile private var INSTANCE: ScheduleRepository? = null
 

@@ -19,6 +19,7 @@ sealed interface ScheduleStatus {
     val current: ScheduledLessonItem,
     val next: ScheduledLessonItem?,
     val nextBreakMinutes: Int?,
+    val nextBreakDurationMillis: Long?,
     val remainingMillis: Long,
     val totalMillis: Long,
     val endEpochMillis: Long,
@@ -120,8 +121,10 @@ object ScheduleTimeCalculator {
         .sortedBy { it.lessonNumber }
         .mapNotNull { lesson ->
           val bell = bellMap[lesson.lessonNumber] ?: return@mapNotNull null
-          val startMillis = epochForTimeOnDate(cal, bell.startHour, bell.startMinute)
-          val endMillis = epochForTimeOnDate(cal, bell.endHour, bell.endMinute)
+          val startMillis =
+            epochForTimeOnDate(cal, bell.startHour, bell.startMinute, bell.startSecond)
+          val endMillis =
+            epochForTimeOnDate(cal, bell.endHour, bell.endMinute, bell.endSecond)
           ScheduledLessonItem(
             lesson = lesson,
             bell = bell,
@@ -131,17 +134,19 @@ object ScheduleTimeCalculator {
         }
 
     if (todayItems.isNotEmpty()) {
-      // Check if currently in a lesson
       for (i in todayItems.indices) {
         val item = todayItems[i]
         if (nowMillis in item.startEpochMillis until item.endEpochMillis) {
           val next = todayItems.getOrNull(i + 1)
+          val breakDur =
+            next?.let { (it.startEpochMillis - item.endEpochMillis).coerceAtLeast(1000L) }
           val breakMins =
-            next?.let { ((it.startEpochMillis - item.endEpochMillis) / 60_000L).toInt().coerceAtLeast(1) }
+            breakDur?.let { (it / 60_000L).toInt().coerceAtLeast(1) }
           return ScheduleStatus.InLesson(
             current = item,
             next = next,
             nextBreakMinutes = breakMins,
+            nextBreakDurationMillis = breakDur,
             remainingMillis = (item.endEpochMillis - nowMillis).coerceAtLeast(0L),
             totalMillis = (item.endEpochMillis - item.startEpochMillis).coerceAtLeast(1L),
             endEpochMillis = item.endEpochMillis,
@@ -150,7 +155,6 @@ object ScheduleTimeCalculator {
         }
       }
 
-      // Check if currently in a break between two lessons
       for (i in 0 until todayItems.size - 1) {
         val prev = todayItems[i]
         val next = todayItems[i + 1]
@@ -169,7 +173,6 @@ object ScheduleTimeCalculator {
         }
       }
 
-      // Before first lesson
       val first = todayItems.first()
       if (nowMillis < first.startEpochMillis) {
         return ScheduleStatus.BeforeSchool(
@@ -181,10 +184,10 @@ object ScheduleTimeCalculator {
       }
     }
 
-    // After school or weekend/day off -> look ahead for next school day
     for (offset in 1..7) {
       val candidateDay = ((today - 1 + offset) % 7) + 1
-      val dayLessons = allLessons.filter { it.dayOfWeek == candidateDay }.sortedBy { it.lessonNumber }
+      val dayLessons =
+        allLessons.filter { it.dayOfWeek == candidateDay }.sortedBy { it.lessonNumber }
       if (dayLessons.isNotEmpty()) {
         val firstLesson = dayLessons.first()
         val label =
@@ -211,11 +214,16 @@ object ScheduleTimeCalculator {
     )
   }
 
-  private fun epochForTimeOnDate(baseCal: Calendar, hour: Int, minute: Int): Long {
+  private fun epochForTimeOnDate(
+    baseCal: Calendar,
+    hour: Int,
+    minute: Int,
+    second: Int,
+  ): Long {
     val c = baseCal.clone() as Calendar
     c.set(Calendar.HOUR_OF_DAY, hour)
     c.set(Calendar.MINUTE, minute)
-    c.set(Calendar.SECOND, 0)
+    c.set(Calendar.SECOND, second.coerceIn(0, 59))
     c.set(Calendar.MILLISECOND, 0)
     return c.timeInMillis
   }
@@ -232,18 +240,14 @@ object ScheduleTimeCalculator {
     }
   }
 
-  fun formatMinutesAndSecondsRussian(millis: Long): String {
-    val totalSeconds = (millis.coerceAtLeast(0L) + 999L) / 1000L
-    val minutes = totalSeconds / 60L
-    val seconds = totalSeconds % 60L
+  fun formatBreakDuration(secondsTotal: Int): String {
+    val safe = secondsTotal.coerceAtLeast(0)
+    val mins = safe / 60
+    val secs = safe % 60
     return when {
-      minutes >= 60L -> {
-        val h = minutes / 60L
-        val m = minutes % 60L
-        "${h} ч ${m} мин"
-      }
-      minutes > 0L -> "${minutes} мин ${"%02d".format(seconds)} с"
-      else -> "${seconds} сек"
+      secs == 0 -> "$mins мин"
+      mins == 0 -> "$secs сек"
+      else -> "$mins мин $secs сек"
     }
   }
 }

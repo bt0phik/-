@@ -67,7 +67,8 @@ class ScheduleWidgetReceiver : AppWidgetProvider() {
     if (
       intent.action == ACTION_WIDGET_REFRESH ||
         intent.action == Intent.ACTION_TIME_CHANGED ||
-        intent.action == Intent.ACTION_TIMEZONE_CHANGED
+        intent.action == Intent.ACTION_TIMEZONE_CHANGED ||
+        intent.action == Intent.ACTION_USER_PRESENT
     ) {
       val pendingResult = goAsync()
       CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
@@ -358,7 +359,7 @@ class ScheduleWidgetReceiver : AppWidgetProvider() {
                   val roomStr =
                     if (style.showRoomNumber && item.lesson.room.isNotBlank()) " • ${item.lesson.room}"
                     else ""
-                  val startStr = "%02d:%02d".format(item.bell.startHour, item.bell.startMinute)
+                  val startStr = item.bell.formattedStart()
                   b.setViewVisibility(viewId, View.VISIBLE)
                   b.setInt(viewId, "setGravity", horizontalGravity)
                   b.setTextColor(viewId, mutedText)
@@ -392,7 +393,11 @@ class ScheduleWidgetReceiver : AppWidgetProvider() {
           val lesson = status.current.lesson
           val roomPart =
             if (style.showRoomNumber && lesson.room.isNotBlank()) " • каб. ${lesson.room}" else ""
-          val breakHint = status.nextBreakMinutes?.let { " • перемена $it мин" } ?: ""
+          val breakLabel =
+            status.nextBreakDurationMillis?.let {
+              ScheduleTimeCalculator.formatBreakDuration((it / 1000L).toInt())
+            } ?: "${status.nextBreakMinutes ?: 0} мин"
+          val breakHint = if (status.nextBreakDurationMillis != null) " • перемена $breakLabel" else ""
           val nextText =
             status.next?.let {
               val r =
@@ -423,8 +428,10 @@ class ScheduleWidgetReceiver : AppWidgetProvider() {
           val roomPart =
             if (style.showRoomNumber && nextLesson.room.isNotBlank()) " • каб. ${nextLesson.room}"
             else ""
+          val breakLabel =
+            ScheduleTimeCalculator.formatBreakDuration((status.totalMillis / 1000L).toInt())
           ResolvedDisplay(
-            badgeText = "ПЕРЕМЕНА • ${status.breakMinutes} мин",
+            badgeText = "ПЕРЕМЕНА • $breakLabel",
             accentColor = breakAccent,
             subjectTitle = "Перемена",
             subjectSubtitle = "Далее (${nextLesson.lessonNumber}): ${nextLesson.subject}$roomPart",
@@ -432,7 +439,7 @@ class ScheduleWidgetReceiver : AppWidgetProvider() {
             remainingMillis = status.remainingMillis,
             progress = status.progress,
             nextLine =
-              "Начало ${status.next.bell.formattedRange().substringBefore("–")} • ${nextLesson.subject}$roomPart",
+              "Начало ${status.next.bell.formattedStart()} • ${nextLesson.subject}$roomPart",
           )
         }
 
@@ -445,7 +452,7 @@ class ScheduleWidgetReceiver : AppWidgetProvider() {
             accentColor = lessonAccent,
             subjectTitle = first.subject,
             subjectSubtitle =
-              "1 урок в ${"%02d:%02d".format(status.first.bell.startHour, status.first.bell.startMinute)}$roomPart",
+              "1 урок в ${status.first.bell.formattedStart()}$roomPart",
             countdownLabel = "До 1-го звонка:",
             remainingMillis = status.remainingMillis,
             progress = null,
@@ -455,8 +462,7 @@ class ScheduleWidgetReceiver : AppWidgetProvider() {
 
         is ScheduleStatus.AfterSchool -> {
           val nextSubj = status.nextDayFirstLesson?.subject ?: "Нет уроков"
-          val nextTime =
-            status.nextDayFirstBell?.let { "%02d:%02d".format(it.startHour, it.startMinute) } ?: ""
+          val nextTime = status.nextDayFirstBell?.formattedStart() ?: ""
           ResolvedDisplay(
             badgeText = if (status.isDayOff) "ВЫХОДНОЙ" else "УРОКИ ЗАКОНЧИЛИСЬ",
             accentColor = lessonAccent,
@@ -485,12 +491,19 @@ class ScheduleWidgetReceiver : AppWidgetProvider() {
           PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
       alarmManager.cancel(pi)
-      if (nextEpochMillis != null && nextEpochMillis > System.currentTimeMillis()) {
-        val triggerAt = nextEpochMillis + 600L
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-          alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi)
+      if (nextEpochMillis != null) {
+        val now = System.currentTimeMillis()
+        val triggerAt = maxOf(nextEpochMillis + 150L, now + 500L)
+        val canExact =
+          Build.VERSION.SDK_INT < Build.VERSION_CODES.S || alarmManager.canScheduleExactAlarms()
+        if (canExact) {
+          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi)
+          } else {
+            alarmManager.setExact(AlarmManager.RTC_WAKEUP, triggerAt, pi)
+          }
         } else {
-          alarmManager.set(AlarmManager.RTC_WAKEUP, triggerAt, pi)
+          alarmManager.setWindow(AlarmManager.RTC_WAKEUP, triggerAt, 4_000L, pi)
         }
       }
     }

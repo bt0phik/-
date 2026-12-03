@@ -14,7 +14,7 @@ data class ParsedScheduleResult(
 object MoyaShkolaParser {
 
   private val timeRangeRegex =
-    Regex("""(\d{1,2})[:.](\d{2})\s*[-–—]\s*(\d{1,2})[:.](\d{2})""")
+    Regex("""(\d{1,2})[:.](\d{2})(?:[:.](\d{2}))?\s*[-–—]\s*(\d{1,2})[:.](\d{2})(?:[:.](\d{2}))?""")
   private val leadingNumberRegex = Regex("""^\s*(\d{1,2})\s*[.):\-]\s*(.+)$""")
   private val roomRegex =
     Regex("""(?i)(?:каб\.?|кабинет|к\.|ауд\.?)\s*([а-яa-z0-9\-/]+)""")
@@ -25,8 +25,9 @@ object MoyaShkolaParser {
       return ParsedScheduleResult(emptyList(), emptyList(), emptySet(), "Пустой текст")
     }
 
-    if (trimmed.contains("BEGIN:VCALENDAR", ignoreCase = true) ||
-      trimmed.contains("BEGIN:VEVENT", ignoreCase = true)
+    if (
+      trimmed.contains("BEGIN:VCALENDAR", ignoreCase = true) ||
+        trimmed.contains("BEGIN:VEVENT", ignoreCase = true)
     ) {
       return parseIcs(trimmed)
     }
@@ -35,6 +36,7 @@ object MoyaShkolaParser {
     val bellsMap = linkedMapOf<Int, BellSlotEntity>()
     var currentDay = fallbackDayOfWeek.coerceIn(1, 6)
     var autoLessonCounter = 1
+    var pendingTimeSlot: BellSlotEntity? = null
 
     val lines = trimmed.lines().map { it.trim() }.filter { it.isNotEmpty() }
     for (line in lines) {
@@ -42,10 +44,12 @@ object MoyaShkolaParser {
       if (detectedDay != null) {
         currentDay = detectedDay
         autoLessonCounter = 1
+        pendingTimeSlot = null
         continue
       }
 
-      // Extract time range if present
+      if (isNoiseUiLine(line)) continue
+
       val timeMatch = timeRangeRegex.find(line)
       var cleaned =
         if (timeMatch != null) {
@@ -54,7 +58,6 @@ object MoyaShkolaParser {
           line
         }
 
-      // Extract leading lesson number if present
       var lessonNum: Int? = null
       val numMatch = leadingNumberRegex.find(cleaned)
       if (numMatch != null) {
@@ -65,7 +68,6 @@ object MoyaShkolaParser {
         }
       }
 
-      // Extract room number
       var room = ""
       val roomMatch = roomRegex.find(cleaned)
       if (roomMatch != null) {
@@ -73,33 +75,55 @@ object MoyaShkolaParser {
         cleaned = cleaned.replace(roomMatch.value, " ").trim()
       }
 
-      // Clean separators and noise
       val subject =
         cleaned
           .replace(Regex("""[•|;,]+"""), " ")
           .replace(Regex("""\s{2,}"""), " ")
           .trim(' ', '-', '–', '.', ':')
 
-      if (subject.length < 2) continue
-
-      val resolvedNumber =
-        (lessonNum ?: autoLessonCounter).coerceIn(1, 8)
-      autoLessonCounter = (resolvedNumber + 1).coerceAtMost(8)
-
-      if (timeMatch != null) {
-        val sh = timeMatch.groupValues[1].toIntOrNull() ?: 8
-        val sm = timeMatch.groupValues[2].toIntOrNull() ?: 30
-        val eh = timeMatch.groupValues[3].toIntOrNull() ?: 9
-        val em = timeMatch.groupValues[4].toIntOrNull() ?: 15
-        if (sh in 7..21 && eh in 7..22 && sm in 0..59 && em in 0..59) {
-          bellsMap[resolvedNumber] =
+      val parsedTimeBell =
+        timeMatch?.let { tm ->
+          val sh = tm.groupValues[1].toIntOrNull() ?: 8
+          val sm = tm.groupValues[2].toIntOrNull() ?: 30
+          val ss = tm.groupValues[3].toIntOrNull() ?: 0
+          val eh = tm.groupValues[4].toIntOrNull() ?: 9
+          val em = tm.groupValues[5].toIntOrNull() ?: 15
+          val es = tm.groupValues[6].toIntOrNull() ?: 0
+          if (sh in 7..21 && eh in 7..22 && sm in 0..59 && em in 0..59 && ss in 0..59 && es in 0..59) {
             BellSlotEntity(
-              lessonNumber = resolvedNumber,
+              lessonNumber = (lessonNum ?: autoLessonCounter).coerceIn(1, 8),
               startHour = sh,
               startMinute = sm,
               endHour = eh,
               endMinute = em,
+              startSecond = ss,
+              endSecond = es,
             )
+          } else null
+        }
+
+      // In web portals like Моя школа, time range can be on its own line right before subject line
+      if (subject.length < 2) {
+        if (parsedTimeBell != null) {
+          pendingTimeSlot = parsedTimeBell
+        }
+        continue
+      }
+
+      val resolvedNumber = (lessonNum ?: autoLessonCounter).coerceIn(1, 8)
+      autoLessonCounter = (resolvedNumber + 1).coerceAtMost(8)
+
+      val effectiveBell = parsedTimeBell ?: pendingTimeSlot?.copy(lessonNumber = resolvedNumber)
+      pendingTimeSlot = null
+      if (effectiveBell != null) {
+        val existing = bellsMap[resolvedNumber]
+        val hasMorePrecision =
+          existing != null &&
+            existing.startSecond == 0 &&
+            existing.endSecond == 0 &&
+            (effectiveBell.startSecond != 0 || effectiveBell.endSecond != 0)
+        if (existing == null || hasMorePrecision) {
+          bellsMap[resolvedNumber] = effectiveBell
         }
       }
 
@@ -130,15 +154,25 @@ object MoyaShkolaParser {
     )
   }
 
+  private fun isNoiseUiLine(line: String): Boolean {
+    val l = line.lowercase()
+    return l == "расписание" ||
+      l == "урок" ||
+      l == "домашнее задание" ||
+      l == "д/з" ||
+      l == "оценки" ||
+      l.startsWith("перемена")
+  }
+
   private fun detectDayHeader(line: String): Int? {
     val lower = line.lowercase().trim(' ', ':', '-', '—', '.')
     return when {
-      lower.startsWith("понедельник") || lower == "пн" -> 1
-      lower.startsWith("вторник") || lower == "вт" -> 2
-      lower.startsWith("среда") || lower == "ср" -> 3
-      lower.startsWith("четверг") || lower == "чт" -> 4
-      lower.startsWith("пятница") || lower == "пт" -> 5
-      lower.startsWith("суббота") || lower == "сб" -> 6
+      lower.startsWith("понедельник") || lower == "пн" || lower.startsWith("пн,") || lower.startsWith("пн ") -> 1
+      lower.startsWith("вторник") || lower == "вт" || lower.startsWith("вт,") || lower.startsWith("вт ") -> 2
+      lower.startsWith("среда") || lower == "ср" || lower.startsWith("ср,") || lower.startsWith("ср ") -> 3
+      lower.startsWith("четверг") || lower == "чт" || lower.startsWith("чт,") || lower.startsWith("чт ") -> 4
+      lower.startsWith("пятница") || lower == "пт" || lower.startsWith("пт,") || lower.startsWith("пт ") -> 5
+      lower.startsWith("суббота") || lower == "сб" || lower.startsWith("сб,") || lower.startsWith("сб ") -> 6
       else -> null
     }
   }
@@ -164,13 +198,16 @@ object MoyaShkolaParser {
       val day = dtStart.substring(6, 8).toIntOrNull() ?: continue
       val startHour = dtStart.substring(9, 11).toIntOrNull() ?: continue
       val startMin = dtStart.substring(11, 13).toIntOrNull() ?: continue
+      val startSec = if (dtStart.length >= 15) dtStart.substring(13, 15).toIntOrNull() ?: 0 else 0
 
       val endHour = dtEnd?.substring(9, 11)?.toIntOrNull() ?: startHour
       val endMin = dtEnd?.substring(11, 13)?.toIntOrNull() ?: ((startMin + 45) % 60)
+      val endSec =
+        if (dtEnd != null && dtEnd.length >= 15) dtEnd.substring(13, 15).toIntOrNull() ?: 0 else 0
 
       val cal =
         Calendar.getInstance().apply {
-          set(year, month - 1, day, startHour, startMin, 0)
+          set(year, month - 1, day, startHour, startMin, startSec)
         }
       val dow = ScheduleTimeCalculator.dayOfWeekFromCalendar(cal)
       if (dow > 6) continue
@@ -178,8 +215,8 @@ object MoyaShkolaParser {
       val list = lessonsByDay.getOrPut(dow) { mutableListOf() }
       list.add(
         Triple(
-          startHour * 60 + startMin,
-          endHour * 60 + endMin,
+          startHour * 3600 + startMin * 60 + startSec,
+          endHour * 3600 + endMin * 60 + endSec,
           summaryLine to location,
         )
       )
@@ -191,7 +228,7 @@ object MoyaShkolaParser {
         .sortedBy { it.first }
         .distinctBy { it.first }
         .take(8)
-        .forEachIndexed { idx, (startTotal, endTotal, info) ->
+        .forEachIndexed { idx, (startTotalSec, endTotalSec, info) ->
           val num = idx + 1
           lessons.add(
             LessonEntity(
@@ -204,10 +241,12 @@ object MoyaShkolaParser {
           bellsMap[num] =
             BellSlotEntity(
               lessonNumber = num,
-              startHour = startTotal / 60,
-              startMinute = startTotal % 60,
-              endHour = endTotal / 60,
-              endMinute = endTotal % 60,
+              startHour = startTotalSec / 3600,
+              startMinute = (startTotalSec % 3600) / 60,
+              endHour = endTotalSec / 3600,
+              endMinute = (endTotalSec % 3600) / 60,
+              startSecond = startTotalSec % 60,
+              endSecond = endTotalSec % 60,
             )
         }
     }
