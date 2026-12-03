@@ -38,8 +38,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -49,6 +51,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ui.AppTab
 import com.example.ui.MainViewModel
+import com.example.ui.components.MoyaShkolaWebDialog
 import com.example.ui.screens.MoyaShkolaScreen
 import com.example.ui.screens.ScheduleEditorScreen
 import com.example.ui.screens.WidgetStudioScreen
@@ -122,7 +125,9 @@ private fun SchoolWidgetApp(viewModel: MainViewModel) {
     }
   }
 
-  if (currentTab != AppTab.STUDIO) {
+  var showMoyaShkolaWeb by remember { mutableStateOf(false) }
+
+  if (currentTab != AppTab.STUDIO && !showMoyaShkolaWeb) {
     BackHandler { viewModel.selectTab(AppTab.STUDIO) }
   }
 
@@ -230,10 +235,22 @@ private fun SchoolWidgetApp(viewModel: MainViewModel) {
               lastImportInfo = lastImportInfo,
               onImportTextChange = viewModel::onImportTextChanged,
               onApplyImport = viewModel::applyParsedSchedule,
+              onOpenWebPortal = { showMoyaShkolaWeb = true },
               modifier = contentModifier,
             )
         }
       }
+    }
+
+    if (showMoyaShkolaWeb) {
+      MoyaShkolaWebDialog(
+        onDismiss = { showMoyaShkolaWeb = false },
+        onExtractedText = { extracted ->
+          showMoyaShkolaWeb = false
+          viewModel.onImportTextChanged(extracted)
+          viewModel.showMessage("Данные со страницы считаны — проверьте и примените")
+        },
+      )
     }
   }
 }

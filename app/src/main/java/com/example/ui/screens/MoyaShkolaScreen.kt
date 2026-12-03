@@ -51,7 +51,6 @@ import com.example.domain.ParsedScheduleResult
 import com.example.domain.ScheduleTimeCalculator
 import com.example.ui.InstalledMoyaShkolaApps
 import com.example.ui.MainViewModel
-import com.example.ui.components.MoyaShkolaWebDialog
 
 @Composable
 fun MoyaShkolaScreen(
@@ -61,12 +60,12 @@ fun MoyaShkolaScreen(
   lastImportInfo: String,
   onImportTextChange: (String) -> Unit,
   onApplyImport: (replaceDays: Boolean) -> Unit,
+  onOpenWebPortal: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
   val clipboardManager = LocalClipboardManager.current
   var replaceExistingDays by remember { mutableStateOf(true) }
-  var showWebPortal by remember { mutableStateOf(false) }
 
   val filePicker =
     rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -139,7 +138,7 @@ fun MoyaShkolaScreen(
         }
 
         Button(
-          onClick = { showWebPortal = true },
+          onClick = onOpenWebPortal,
           modifier = Modifier.fillMaxWidth().testTag("open_moya_shkola_webview"),
           shape = RoundedCornerShape(14.dp),
         ) {
@@ -332,16 +331,6 @@ fun MoyaShkolaScreen(
         }
       }
     }
-  }
-
-  if (showWebPortal) {
-    MoyaShkolaWebDialog(
-      onDismiss = { showWebPortal = false },
-      onExtractedText = { extracted ->
-        showWebPortal = false
-        onImportTextChange(extracted)
-      },
-    )
   }
 }
 
