@@ -3,14 +3,11 @@ package com.example
 import com.example.data.local.BellSlotEntity
 import com.example.data.local.DefaultEighthGradeData
 import com.example.data.local.LessonEntity
-import com.example.data.model.BlockAlignment
-import com.example.data.model.WidgetBlockType
-import com.example.data.model.WidgetStyleConfig
-import com.example.domain.MoyaShkolaParser
 import com.example.domain.ScheduleStatus
 import com.example.domain.ScheduleTimeCalculator
 import java.util.Calendar
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -96,54 +93,17 @@ class ScheduleEngineTest {
   }
 
   @Test
-  fun `parses copied moya shkola schedule text with days times and rooms`() {
-    val raw =
-      """
-      Понедельник
-      1. 08:30:10-09:15:20 Алгебра каб. 304
-      2. 09:25-10:10 Физика каб. 402
-      Вторник
-      08:30-09:15
-      Химия к. 410
-      """
-        .trimIndent()
-
-    val parsed = MoyaShkolaParser.parse(raw)
-    assertEquals(3, parsed.lessons.size)
-    assertEquals(setOf(1, 2), parsed.detectedDays)
-    assertEquals("Алгебра", parsed.lessons[0].subject)
-    assertEquals("304", parsed.lessons[0].room)
-    assertEquals(10, parsed.bells[0].startSecond)
-    assertEquals(20, parsed.bells[0].endSecond)
-    assertEquals("Химия", parsed.lessons[2].subject)
-    assertEquals("410", parsed.lessons[2].room)
-    assertEquals(2, parsed.bells.size)
-  }
-
-  @Test
-  fun `parses multiline portal blocks with standalone numbers rooms and dates`() {
-    val raw =
-      """
-      Понедельник, 14 октября
-      1 урок
-      08:30 – 09:15
-      Алгебра
-      каб. 304
-      2 урок
-      09:25 – 10:10
-      Физика
-      каб. 402
-      """
-        .trimIndent()
-
-    val parsed = MoyaShkolaParser.parse(raw)
-    assertEquals(2, parsed.lessons.size)
-    assertEquals("Алгебра", parsed.lessons[0].subject)
-    assertEquals("304", parsed.lessons[0].room)
-    assertEquals(1, parsed.lessons[0].lessonNumber)
-    assertEquals("Физика", parsed.lessons[1].subject)
-    assertEquals("402", parsed.lessons[1].room)
-    assertEquals(2, parsed.lessons[1].lessonNumber)
-    assertEquals(2, parsed.bells.size)
+  fun `after school schedules automatic refresh for next day`() {
+    val now = mondayAt(18, 0, 0)
+    val status =
+      ScheduleTimeCalculator.computeStatus(
+        nowMillis = now,
+        allLessons = DefaultEighthGradeData.defaultLessons,
+        bellSlots = DefaultEighthGradeData.defaultBells,
+      )
+    assertTrue(status is ScheduleStatus.AfterSchool)
+    val nextUpdate = status.nextUpdateEpochMillis
+    assertNotNull(nextUpdate)
+    assertTrue(nextUpdate!! > now)
   }
 }

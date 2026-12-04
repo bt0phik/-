@@ -63,9 +63,8 @@ sealed interface ScheduleStatus {
     val nextDayFirstBell: BellSlotEntity?,
     val isDayOff: Boolean,
     override val todaySchedule: List<ScheduledLessonItem>,
-  ) : ScheduleStatus {
-    override val nextUpdateEpochMillis: Long? = null
-  }
+    override val nextUpdateEpochMillis: Long? = null,
+  ) : ScheduleStatus
 }
 
 object ScheduleTimeCalculator {
@@ -184,6 +183,8 @@ object ScheduleTimeCalculator {
       }
     }
 
+    val midnightNextDay = nextMidnightMillis(cal)
+
     for (offset in 1..7) {
       val candidateDay = ((today - 1 + offset) % 7) + 1
       val dayLessons =
@@ -201,6 +202,7 @@ object ScheduleTimeCalculator {
           nextDayFirstBell = bellMap[firstLesson.lessonNumber],
           isDayOff = todayItems.isEmpty(),
           todaySchedule = todayItems,
+          nextUpdateEpochMillis = midnightNextDay,
         )
       }
     }
@@ -211,7 +213,18 @@ object ScheduleTimeCalculator {
       nextDayFirstBell = null,
       isDayOff = todayItems.isEmpty(),
       todaySchedule = todayItems,
+      nextUpdateEpochMillis = midnightNextDay,
     )
+  }
+
+  private fun nextMidnightMillis(baseCal: Calendar): Long {
+    val c = baseCal.clone() as Calendar
+    c.add(Calendar.DAY_OF_YEAR, 1)
+    c.set(Calendar.HOUR_OF_DAY, 0)
+    c.set(Calendar.MINUTE, 0)
+    c.set(Calendar.SECOND, 5)
+    c.set(Calendar.MILLISECOND, 0)
+    return c.timeInMillis
   }
 
   private fun epochForTimeOnDate(

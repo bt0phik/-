@@ -27,6 +27,7 @@ import java.util.Calendar
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 class ScheduleWidgetReceiver : AppWidgetProvider() {
@@ -68,7 +69,10 @@ class ScheduleWidgetReceiver : AppWidgetProvider() {
       intent.action == ACTION_WIDGET_REFRESH ||
         intent.action == Intent.ACTION_TIME_CHANGED ||
         intent.action == Intent.ACTION_TIMEZONE_CHANGED ||
-        intent.action == Intent.ACTION_USER_PRESENT
+        intent.action == Intent.ACTION_USER_PRESENT ||
+        intent.action == Intent.ACTION_BOOT_COMPLETED ||
+        intent.action == Intent.ACTION_MY_PACKAGE_REPLACED ||
+        intent.action == AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED
     ) {
       val pendingResult = goAsync()
       CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
@@ -106,8 +110,22 @@ class ScheduleWidgetReceiver : AppWidgetProvider() {
       val lessons = repo.getLessonsSync()
       val bells = repo.getBellSlotsSync()
       val style = repo.getWidgetStyleSync()
-      val nowMillis = System.currentTimeMillis()
-      val status = ScheduleTimeCalculator.computeStatus(nowMillis, lessons, bells)
+      var nowMillis = System.currentTimeMillis()
+      var status = ScheduleTimeCalculator.computeStatus(nowMillis, lessons, bells)
+
+      // Absorb minor early-alarm jitter (< 350ms before transition) so we switch cleanly right at 00:00
+      val almostAtBoundaryMs =
+        when (val s = status) {
+          is ScheduleStatus.InLesson -> s.remainingMillis
+          is ScheduleStatus.InBreak -> s.remainingMillis
+          is ScheduleStatus.BeforeSchool -> s.remainingMillis
+          is ScheduleStatus.AfterSchool -> null
+        }
+      if (almostAtBoundaryMs != null && almostAtBoundaryMs in 1L..350L) {
+        delay(almostAtBoundaryMs + 25L)
+        nowMillis = System.currentTimeMillis()
+        status = ScheduleTimeCalculator.computeStatus(nowMillis, lessons, bells)
+      }
 
       val cal = Calendar.getInstance().apply { timeInMillis = nowMillis }
       val todayDow = ScheduleTimeCalculator.dayOfWeekFromCalendar(cal)
@@ -493,7 +511,7 @@ class ScheduleWidgetReceiver : AppWidgetProvider() {
       alarmManager.cancel(pi)
       if (nextEpochMillis != null) {
         val now = System.currentTimeMillis()
-        val triggerAt = maxOf(nextEpochMillis + 150L, now + 500L)
+        val triggerAt = maxOf(nextEpochMillis + 20L, now + 250L)
         val canExact =
           Build.VERSION.SDK_INT < Build.VERSION_CODES.S || alarmManager.canScheduleExactAlarms()
         if (canExact) {
@@ -503,7 +521,7 @@ class ScheduleWidgetReceiver : AppWidgetProvider() {
             alarmManager.setExact(AlarmManager.RTC_WAKEUP, triggerAt, pi)
           }
         } else {
-          alarmManager.setWindow(AlarmManager.RTC_WAKEUP, triggerAt, 4_000L, pi)
+          alarmManager.setWindow(AlarmManager.RTC_WAKEUP, triggerAt, 2_000L, pi)
         }
       }
     }

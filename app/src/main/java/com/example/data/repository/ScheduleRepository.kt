@@ -17,7 +17,6 @@ class ScheduleRepository(
   val allLessons: Flow<List<LessonEntity>> = dao.observeAllLessons()
   val bellSlots: Flow<List<BellSlotEntity>> = dao.observeBellSlots()
   val widgetStyle: Flow<WidgetStyleConfig> = styleRepository.styleFlow
-  val lastImportInfo: Flow<String> = styleRepository.lastImportInfoFlow
 
   suspend fun ensureSeeded() {
     if (dao.countBellSlots() == 0) {
@@ -65,25 +64,6 @@ class ScheduleRepository(
     dao.deleteAllLessons()
     dao.insertBellSlots(DefaultEighthGradeData.defaultBells)
     dao.insertLessons(DefaultEighthGradeData.defaultLessons)
-  }
-
-  suspend fun applyImportedSchedule(
-    lessons: List<LessonEntity>,
-    bells: List<BellSlotEntity>,
-    replaceExistingDays: Boolean,
-    sourceLabel: String,
-  ) {
-    if (bells.isNotEmpty()) {
-      dao.insertBellSlots(bells)
-    }
-    if (lessons.isNotEmpty()) {
-      if (replaceExistingDays) {
-        val days = lessons.map { it.dayOfWeek }.distinct()
-        days.forEach { day -> dao.deleteLessonsForDay(day) }
-      }
-      dao.insertLessons(lessons)
-    }
-    styleRepository.saveImportNote(sourceLabel)
   }
 
   suspend fun applySharedBundle(

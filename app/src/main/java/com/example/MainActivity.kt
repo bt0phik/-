@@ -21,10 +21,8 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CalendarMonth
-import androidx.compose.material.icons.outlined.School
 import androidx.compose.material.icons.outlined.Widgets
 import androidx.compose.material.icons.rounded.CalendarMonth
-import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
@@ -38,10 +36,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -51,8 +47,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ui.AppTab
 import com.example.ui.MainViewModel
-import com.example.ui.components.MoyaShkolaWebDialog
-import com.example.ui.screens.MoyaShkolaScreen
 import com.example.ui.screens.ScheduleEditorScreen
 import com.example.ui.screens.WidgetStudioScreen
 import com.example.ui.theme.MyApplicationTheme
@@ -66,7 +60,6 @@ class MainActivity : ComponentActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     enableEdgeToEdge()
-    handleShareIntent(intent)
     viewModel.refreshWidgetsNow()
 
     setContent {
@@ -79,20 +72,6 @@ class MainActivity : ComponentActivity() {
   override fun onResume() {
     super.onResume()
     viewModel.refreshWidgetsNow()
-  }
-
-  override fun onNewIntent(intent: Intent) {
-    super.onNewIntent(intent)
-    handleShareIntent(intent)
-  }
-
-  private fun handleShareIntent(intent: Intent?) {
-    if (intent?.action == Intent.ACTION_SEND && intent.type == "text/plain") {
-      val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)
-      if (!sharedText.isNullOrBlank()) {
-        viewModel.receiveSharedScheduleText(sharedText)
-      }
-    }
   }
 }
 
@@ -111,10 +90,6 @@ private fun SchoolWidgetApp(viewModel: MainViewModel) {
   val lessons by viewModel.allLessons.collectAsStateWithLifecycle()
   val bells by viewModel.bellSlots.collectAsStateWithLifecycle()
   val selectedDay by viewModel.selectedDay.collectAsStateWithLifecycle()
-  val installedApps by viewModel.installedApps.collectAsStateWithLifecycle()
-  val importText by viewModel.importText.collectAsStateWithLifecycle()
-  val parsedPreview by viewModel.parsedPreview.collectAsStateWithLifecycle()
-  val lastImportInfo by viewModel.lastImportInfo.collectAsStateWithLifecycle()
   val snackbarMsg by viewModel.snackbarMessage.collectAsStateWithLifecycle()
 
   LaunchedEffect(snackbarMsg) {
@@ -125,9 +100,7 @@ private fun SchoolWidgetApp(viewModel: MainViewModel) {
     }
   }
 
-  var showMoyaShkolaWeb by remember { mutableStateOf(false) }
-
-  if (currentTab != AppTab.STUDIO && !showMoyaShkolaWeb) {
+  if (currentTab != AppTab.STUDIO) {
     BackHandler { viewModel.selectTab(AppTab.STUDIO) }
   }
 
@@ -227,30 +200,8 @@ private fun SchoolWidgetApp(viewModel: MainViewModel) {
               onResetDefault = viewModel::resetDefault8thGrade,
               modifier = contentModifier,
             )
-          AppTab.MOYA_SHKOLA ->
-            MoyaShkolaScreen(
-              installedApps = installedApps,
-              importText = importText,
-              parsedPreview = parsedPreview,
-              lastImportInfo = lastImportInfo,
-              onImportTextChange = viewModel::onImportTextChanged,
-              onApplyImport = viewModel::applyParsedSchedule,
-              onOpenWebPortal = { showMoyaShkolaWeb = true },
-              modifier = contentModifier,
-            )
         }
       }
-    }
-
-    if (showMoyaShkolaWeb) {
-      MoyaShkolaWebDialog(
-        onDismiss = { showMoyaShkolaWeb = false },
-        onExtractedText = { extracted ->
-          showMoyaShkolaWeb = false
-          viewModel.onImportTextChanged(extracted)
-          viewModel.showMessage("Данные со страницы считаны — проверьте и примените")
-        },
-      )
     }
   }
 }
@@ -260,14 +211,12 @@ private fun tabTitle(tab: AppTab): String =
   when (tab) {
     AppTab.STUDIO -> stringResource(R.string.nav_studio)
     AppTab.SCHEDULE -> stringResource(R.string.nav_schedule)
-    AppTab.MOYA_SHKOLA -> stringResource(R.string.nav_myschool)
   }
 
 private fun tabIcon(tab: AppTab, selected: Boolean) =
   when (tab) {
     AppTab.STUDIO -> if (selected) Icons.Rounded.Widgets else Icons.Outlined.Widgets
     AppTab.SCHEDULE -> if (selected) Icons.Rounded.CalendarMonth else Icons.Outlined.CalendarMonth
-    AppTab.MOYA_SHKOLA -> if (selected) Icons.Rounded.School else Icons.Outlined.School
   }
 
 private fun requestPinWidget(context: Context): Boolean {

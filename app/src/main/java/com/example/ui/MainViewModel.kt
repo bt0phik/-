@@ -1,8 +1,6 @@
 package com.example.ui
 
 import android.app.Application
-import android.content.pm.PackageManager
-import android.os.Build
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.local.BellSlotEntity
@@ -10,10 +8,9 @@ import com.example.data.local.LessonEntity
 import com.example.data.model.WidgetPreset
 import com.example.data.model.WidgetStyleConfig
 import com.example.data.repository.ScheduleRepository
-import com.example.domain.MoyaShkolaParser
-import com.example.domain.ParsedScheduleResult
 import com.example.domain.ScheduleStatus
 import com.example.domain.ScheduleTimeCalculator
+import com.example.domain.SharedConfigBundle
 import com.example.widget.ScheduleWidgetReceiver
 import java.util.Calendar
 import kotlinx.coroutines.delay
@@ -28,7 +25,6 @@ import kotlinx.coroutines.launch
 enum class AppTab {
   STUDIO,
   SCHEDULE,
-  MOYA_SHKOLA,
 }
 
 enum class PreviewSizeMode(val label: String, val widthDp: Int, val heightDp: Int) {
@@ -41,14 +37,6 @@ enum class PreviewTimeMode(val label: String) {
   LIVE("Сейчас"),
   DEMO_LESSON("Идёт урок"),
   DEMO_BREAK("Перемена"),
-}
-
-data class InstalledMoyaShkolaApps(
-  val gosuslugiSchoolInstalled: Boolean = false,
-  val dnevnikInstalled: Boolean = false,
-) {
-  val anyInstalled: Boolean
-    get() = gosuslugiSchoolInstalled || dnevnikInstalled
 }
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -72,15 +60,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     )
   val selectedDay: StateFlow<Int> = _selectedDay.asStateFlow()
 
-  private val _importText = MutableStateFlow("")
-  val importText: StateFlow<String> = _importText.asStateFlow()
-
-  private val _parsedPreview = MutableStateFlow<ParsedScheduleResult?>(null)
-  val parsedPreview: StateFlow<ParsedScheduleResult?> = _parsedPreview.asStateFlow()
-
-  private val _installedApps = MutableStateFlow(InstalledMoyaShkolaApps())
-  val installedApps: StateFlow<InstalledMoyaShkolaApps> = _installedApps.asStateFlow()
-
   private val _snackbarMessage = MutableStateFlow<String?>(null)
   val snackbarMessage: StateFlow<String?> = _snackbarMessage.asStateFlow()
 
@@ -103,13 +82,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
       scope = viewModelScope,
       started = SharingStarted.WhileSubscribed(5000),
       initialValue = emptyList(),
-    )
-
-  val lastImportInfo: StateFlow<String> =
-    repo.lastImportInfo.stateIn(
-      scope = viewModelScope,
-      started = SharingStarted.WhileSubscribed(5000),
-      initialValue = "",
     )
 
   val liveScheduleStatus: StateFlow<ScheduleStatus> =
@@ -143,7 +115,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   init {
     viewModelScope.launch {
       repo.ensureSeeded()
-      refreshInstalledApps()
     }
     viewModelScope.launch {
       while (true) {
@@ -155,9 +126,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
   fun selectTab(tab: AppTab) {
     _currentTab.value = tab
-    if (tab == AppTab.MOYA_SHKOLA) {
-      refreshInstalledApps()
-    }
   }
 
   fun selectPreviewSize(size: PreviewSizeMode) {
@@ -245,38 +213,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
   }
 
-  fun onImportTextChanged(text: String) {
-    _importText.value = text
-    _parsedPreview.value =
-      if (text.isBlank()) null else MoyaShkolaParser.parse(text, _selectedDay.value)
-  }
-
-  fun receiveSharedScheduleText(text: String) {
-    _currentTab.value = AppTab.MOYA_SHKOLA
-    onImportTextChanged(text)
-    _snackbarMessage.value = "Текст из Моей школы получен — проверьте и нажмите «Применить»"
-  }
-
-  fun applyParsedSchedule(replaceDays: Boolean) {
-    val parsed = _parsedPreview.value ?: return
-    if (parsed.lessons.isEmpty()) return
-    viewModelScope.launch {
-      repo.applyImportedSchedule(
-        lessons = parsed.lessons,
-        bells = parsed.bells,
-        replaceExistingDays = replaceDays,
-        sourceLabel = "Импорт: ${parsed.summary}",
-      )
-      ScheduleWidgetReceiver.requestUpdateAll(getApplication())
-      _importText.value = ""
-      _parsedPreview.value = null
-      _currentTab.value = AppTab.SCHEDULE
-      _snackbarMessage.value = "Расписание обновлено (${parsed.lessons.size} ур.)"
-    }
-  }
-
   fun applySharedBundle(
-    bundle: com.example.domain.SharedConfigBundle,
+    bundle: SharedConfigBundle,
     importStyle: Boolean,
     importLessons: Boolean,
     importBells: Boolean,
@@ -306,28 +244,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     _snackbarMessage.value = null
   }
 
-  fun refreshInstalledApps() {
-    val pm = getApplication<Application>().packageManager
-    _installedApps.value =
-      InstalledMoyaShkolaApps(
-        gosuslugiSchoolInstalled = isPackageInstalled(pm, PKG_GOSUSLUGI_SCHOOL),
-        dnevnikInstalled = isPackageInstalled(pm, PKG_MOYA_SHKOLA_DNEVNIK),
-      )
-  }
-
-  private fun isPackageInstalled(pm: PackageManager, pkg: String): Boolean {
-    return try {
-      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        pm.getPackageInfo(pkg, PackageManager.PackageInfoFlags.of(0))
-      } else {
-        @Suppress("DEPRECATION") pm.getPackageInfo(pkg, 0)
-      }
-      true
-    } catch (_: PackageManager.NameNotFoundException) {
-      false
-    }
-  }
-
   private fun buildMondayMillis(hour: Int, minute: Int, second: Int): Long {
     val cal = Calendar.getInstance()
     cal.set(Calendar.DAY_OF_WEEK, Calendar.MONDAY)
@@ -336,11 +252,5 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     cal.set(Calendar.SECOND, second)
     cal.set(Calendar.MILLISECOND, 0)
     return cal.timeInMillis
-  }
-
-  companion object {
-    const val PKG_GOSUSLUGI_SCHOOL = "ru.gosuslugi.school"
-    const val PKG_MOYA_SHKOLA_DNEVNIK = "ru.mes.dnevnik.fgis"
-    const val MOYA_SHKOLA_WEB_URL = "https://myschool.edu.ru/"
   }
 }

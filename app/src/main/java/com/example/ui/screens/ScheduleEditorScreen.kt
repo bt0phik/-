@@ -188,7 +188,7 @@ fun ScheduleEditorScreen(
                   style = MaterialTheme.typography.titleMedium,
                 )
                 Text(
-                  text = "Нажмите + чтобы добавить урок или импортируйте расписание из «Моей школы».",
+                  text = "Нажмите + чтобы добавить урок или восстановите типовое расписание.",
                   style = MaterialTheme.typography.bodyMedium,
                   color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

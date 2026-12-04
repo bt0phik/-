@@ -3,7 +3,6 @@
     <string name="widget_description">Текущий урок для 8 класса и обратный отсчёт до конца перемены или урока</string>
     <string name="nav_studio">Виджет</string>
     <string name="nav_schedule">Расписание</string>
-    <string name="nav_myschool">Моя школа</string>
     <string name="grade_label">8 класс</string>
     <string name="pin_widget_action">На главный экран</string>
     <string name="widget_pinned_hint">Если окно не появилось, добавьте «УрокВиджет» через меню виджетов рабочего стола</string>

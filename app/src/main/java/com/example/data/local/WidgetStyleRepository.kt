@@ -50,7 +50,6 @@ class WidgetStyleRepository(private val context: Context) {
     val CONTENT_ALIGNMENT = stringPreferencesKey("content_alignment")
     val TEXT_SCALE = floatPreferencesKey("text_scale")
     val BLOCK_SPACING = floatPreferencesKey("block_spacing")
-    val MOYA_SHKOLA_CONNECTED_NOTE = stringPreferencesKey("moya_shkola_note")
   }
 
   val styleFlow: Flow<WidgetStyleConfig> =
@@ -113,9 +112,6 @@ class WidgetStyleRepository(private val context: Context) {
       )
     }
 
-  val lastImportInfoFlow: Flow<String> =
-    context.widgetDataStore.data.map { it[Keys.MOYA_SHKOLA_CONNECTED_NOTE] ?: "" }
-
   suspend fun getStyleSync(): WidgetStyleConfig = styleFlow.first()
 
   suspend fun saveStyle(config: WidgetStyleConfig) {
@@ -147,9 +143,5 @@ class WidgetStyleRepository(private val context: Context) {
       prefs[Keys.TEXT_SCALE] = config.textScale
       prefs[Keys.BLOCK_SPACING] = config.blockSpacingDp
     }
-  }
-
-  suspend fun saveImportNote(note: String) {
-    context.widgetDataStore.edit { prefs -> prefs[Keys.MOYA_SHKOLA_CONNECTED_NOTE] = note }
   }
 }
